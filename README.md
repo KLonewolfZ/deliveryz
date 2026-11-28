@@ -7,7 +7,7 @@ npm install
 npm start          # landing http://localhost:3000 · /customer · /rider · /merchant · /ops (admin)
 TIME_SCALE=0.1 npm start   # demo: 10 minutes of cooking / accept windows pass in 1 minute
 npm run simulate   # in another terminal: fake riders and customers
-npm test           # 84 tests: database + restarts, auth, payments, batching, pricing, ratings, dispatcher, apps
+npm test           # 93 tests: wallet, database + restarts, auth, payments, batching, pricing, ratings, dispatcher, apps
 npm run backup     # copy the live database to data/backups/ (keeps the newest 14)
 ```
 
@@ -25,6 +25,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/geo.js` – distance, ETA, grid spatial index ("riders within X km")
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
+- `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits
 - `src/payments.js` – PromptPay QR payload, payment states, refunds, webhook signature
 - `src/auth.js` – accounts, password hashing, sessions, rate limiting, demo seeding
 - `src/ratings.js` – rating rules, fairness excuse, summaries, public/anonymised views
@@ -40,10 +41,32 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `public/rider/` – rider mobile app: `index.html`, `manifest.webmanifest`, `sw.js`, `icon.svg`
 - `public/merchant/`, `public/customer/` – restaurant and customer apps, same structure
 
+## Wallet (กระเป๋าเงิน)
+`src/wallets.js`. Customers keep a balance in the app: top up by PromptPay QR, pay for food in one tap,
+and get refunds back instantly.
+
+- **Ledger in integer satang**: every change is a row in `wallet_entries` with the balance after it.
+  The database itself refuses a negative balance (`CHECK`) and a second entry with the same
+  (customer, type, reference), so a retried gateway webhook or refund can never be applied twice.
+- **Paying with the wallet** debits and creates the order in **one transaction**: if saving the order
+  fails, the money is not taken. The order goes straight to the restaurant (no waiting for a transfer).
+  Short balance → HTTP 402 and nothing is created. The app sends an `idempotencyKey` per checkout, so
+  a double tap charges once.
+- **Refunds**: a wallet-paid order that is cancelled is refunded to the wallet immediately. Admins can
+  also refund a PromptPay payment into the wallet from /ops instead of transferring it back.
+- **Top-ups**: PromptPay QR for the exact amount (฿20–฿5,000 each, balance max ฿10,000, configurable),
+  confirmed by the same gateway webhook / admin / demo simulation as order payments. Money that arrives
+  after the QR expired is still credited.
+- Not included: withdrawing to a bank account, wallet-to-wallet transfers, KYC.
+
+> **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
+> needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
+> is a technical prototype: get legal advice before taking real money into wallets.
+
 ## Database (SQLite)
 Everything that matters is saved in `data/delivery.db` (SQLite built into Node 22, no server to run,
 file mode 600, gitignored): accounts and sessions, orders, jobs, payments and refunds, ratings, restaurant
-settings, rider earnings/history, pricing settings. `src/store.js`, wiring in `src/persistence.js`.
+settings, rider earnings/history, pricing settings, wallets and top-ups. `src/store.js`, wiring in `src/persistence.js`.
 
 - **Written as it happens**, synchronously: when an API call returns, its change is on disk. Tested
   with `kill -9` in the middle of the day: orders, a paid PromptPay payment and the customer's login

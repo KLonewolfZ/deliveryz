@@ -17,7 +17,10 @@
 //   GET  /api/restaurants · /api/restaurants/:id/reviews · /api/rating-tags · /api/pricing
 //   POST /api/quote                 { restaurantId | pickup, dropoff }
 // Customer (sid_customer)
-//   POST /api/orders                { restaurantId, dropoff, items:[{id,qty}], note?, quoteId?, paymentMethod?: cash|promptpay }
+//   POST /api/orders                { restaurantId, dropoff, items:[{id,qty}], note?, quoteId?, paymentMethod?: cash|promptpay|wallet, idempotencyKey? }
+//   GET  /api/wallet                balance, limits, last 50 entries
+//   POST /api/wallet/topups         { amount } -> PromptPay QR that credits the wallet once paid
+//   GET  /api/wallet/topups/:id[/qr.png] · POST /api/wallet/topups/:id/simulate-paid (demo)
 //   GET  /api/payments/:id[/qr.svg] owner or admin       POST /api/payments/:id/simulate-paid  (demo mode only)
 // Payment gateway
 //   POST /api/payments/webhook      { ref, amount, status: "paid", transactionId }  header x-signature: sha256=<HMAC>
@@ -32,7 +35,7 @@
 //   GET  /api/state · POST /api/pricing · POST /api/flush
 //   GET  /api/admin/riders?status=pending · POST /api/admin/riders/:userId/(approve|reject)
 //   POST /api/admin/orders          { pickup, dropoff } test order from the ops map
-//   GET  /api/admin/payments?status= · POST /api/admin/payments/:id/(confirm|refunded)
+//   GET  /api/admin/payments?status= · POST /api/admin/payments/:id/(confirm|refunded|refund-to-wallet)
 //
 // WebSocket /ws?role=rider | merchant | customer&orderId=X | ops    (cookie of that role required)
 //   rider  -> server: location, accept, decline, status, offline      server -> rider: rider:state, offer, ...
@@ -49,6 +52,7 @@ import { RESTAURANTS, restaurantById, priceItems } from './restaurants.js';
 import { TAGS, RatingError } from './ratings.js';
 import { Auth, AuthError, parseCookies, cookieName, sessionCookie, ROLES } from './auth.js';
 import { Payments, PaymentError } from './payments.js';
+import { Wallets, WalletError } from './wallets.js';
 import { Store } from './store.js';
 import { attachStore } from './persistence.js';
 import QRCode from 'qrcode';
@@ -56,7 +60,10 @@ import QRCode from 'qrcode';
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
 export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null } = {}) {
-  const payments = new Payments({ now: dispatcherOptions.now, ...paymentConfig });
+  // The wallet ledger lives in the main database so a wallet debit commits together with its order.
+  const ledger = store ?? new Store(':memory:');
+  const wallets = new Wallets({ store: ledger, now: dispatcherOptions.now, ...(paymentConfig.walletLimits ?? {}) });
+  const payments = new Payments({ now: dispatcherOptions.now, ...paymentConfig, wallets });
   const dispatcher = new Dispatcher({ ...dispatcherOptions, payments });
   // Restore first (no events), then start writing every change through to the database.
   const restored = store ? dispatcher.restore(store.loadState({ now: dispatcher.now() })) : null;
@@ -217,8 +224,20 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         if (!r) return json(res, 404, { error: 'unknown restaurant' });
         const items = priceItems(r, Array.isArray(body.items) ? body.items.slice(0, 30) : []);
         if (!items.length) return json(res, 400, { error: 'order needs at least one menu item' });
-        const order = dispatcher.createOrder({ dropoff: body.dropoff, note: body.note, quoteId: body.quoteId, paymentMethod: body.paymentMethod ?? 'cash',
-          customerId: me.id, restaurantId: r.id, pickup: { lat: r.lat, lng: r.lng }, restaurant: r.name, items });
+        // A double tap or a retried request with the same key returns the first order instead of charging twice.
+        const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.slice(0, 64) : null;
+        if (key) {
+          const dup = [...dispatcher.orders.values()].find((o) => o.customerId === me.id && o.idempotencyKey === key);
+          if (dup) return json(res, 200, dispatcher.publicOrder(dup));
+        }
+        // One transaction: the wallet debit and the order are saved together or not at all.
+        const order = ledger.transaction(() => {
+          const o = dispatcher.createOrder({ dropoff: body.dropoff, note: body.note, quoteId: body.quoteId, paymentMethod: body.paymentMethod ?? 'cash',
+            customerId: me.id, restaurantId: r.id, pickup: { lat: r.lat, lng: r.lng }, restaurant: r.name, items });
+          if (key) dispatcher.orders.get(o.id).idempotencyKey = key;
+          return o;
+        });
+        if (key && store) store.saveOrder(dispatcher.orders.get(order.id));
         return json(res, 201, order);
       }
       if (req.method === 'GET' && p === '/api/me/orders') {
@@ -248,6 +267,35 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         const o = dispatcher.orders.get(og[1]);
         // 404 for "not yours" too, so order ids cannot be probed
         return o && canSeeOrder(req, o) ? json(res, 200, dispatcher.publicOrder(o)) : json(res, 404, { error: 'not found' });
+      }
+
+      // ----- wallet (customer) -----
+      if (p === '/api/wallet' || p.startsWith('/api/wallet/')) {
+        const me = need('customer'); if (!me) return;
+        if (req.method === 'GET' && p === '/api/wallet') {
+          return json(res, 200, { ...wallets.summary(me.id), entries: wallets.history(me.id, 50),
+            pendingTopups: payments.topupsOf(me.id, 5).filter((t) => t.status === 'PENDING').map((t) => payments.publicView(t)) });
+        }
+        if (req.method === 'POST' && p === '/api/wallet/topups') {
+          const t = payments.createTopup(me.id, Number((await readBody(req)).amount));
+          dispatcher.emit('payment:update', t); // saved like any payment
+          return json(res, 201, payments.publicView(t));
+        }
+        const tm = p.match(/^\/api\/wallet\/topups\/(top_[\w-]+)(\/qr\.png|\/simulate-paid)?$/);
+        const t = tm && payments.get(tm[1]);
+        if (!t || t.kind !== 'topup' || t.customerId !== me.id) return json(res, 404, { error: 'not found' });
+        if (req.method === 'GET' && !tm[2]) return json(res, 200, { ...payments.publicView(t), balance: wallets.summary(me.id).balance });
+        if (req.method === 'GET' && tm[2] === '/qr.png') {
+          const png = await QRCode.toBuffer(t.qrPayload, { type: 'png', width: 640, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0b1d3a', light: '#ffffff' } });
+          res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=900', 'x-content-type-options': 'nosniff' });
+          return res.end(png);
+        }
+        if (req.method === 'POST' && tm[2] === '/simulate-paid') {
+          if (!payments.allowSimulate) return json(res, 403, { error: 'simulation is only available in demo mode' });
+          const r = dispatcher.confirmPayment(t.id, { source: 'demo-simulation', amount: t.amount });
+          return json(res, 200, { ...payments.publicView(r.payment), balance: wallets.summary(me.id).balance });
+        }
+        return json(res, 404, { error: 'not found' });
       }
 
       // ----- payments -----
@@ -321,14 +369,14 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         if (req.method === 'GET' && p === '/api/admin/payments') {
           return json(res, 200, payments.list(url.searchParams.get('status') || undefined).slice(0, 200).map((x) => ({ ...payments.publicView(x), orderId: x.orderId, history: x.history, refundReason: x.refundReason ?? null, paidVia: x.paidVia ?? null })));
         }
-        const ap = p.match(/^\/api\/admin\/payments\/(pay_[\w-]+)\/(confirm|refunded)$/);
+        const ap = p.match(/^\/api\/admin\/payments\/((?:pay|top)_[\w-]+)\/(confirm|refunded|refund-to-wallet)$/);
         if (ap && req.method === 'POST') {
           const body = await readBody(req);
           if (ap[2] === 'confirm') {
             const r = dispatcher.confirmPayment(ap[1], { source: 'admin', amount: body.amount, transactionId: body.transactionId ?? null });
             return json(res, 200, payments.publicView(r.payment));
           }
-          const x = payments.markRefunded(ap[1], body.note);
+          const x = ap[2] === 'refund-to-wallet' ? payments.refundToWallet(ap[1]) : payments.markRefunded(ap[1], body.note);
           dispatcher.emit('payment:update', x);
           return json(res, 200, payments.publicView(x));
         }
@@ -348,7 +396,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       json(res, 404, { error: 'not found' });
     } catch (err) {
       if (err instanceof AuthError) return json(res, err.code, { error: err.message, field: err.detail });
-      if (err instanceof PaymentError) return json(res, err.code, { error: err.message });
+      if (err instanceof PaymentError || err instanceof WalletError) return json(res, err.code, { error: err.message });
       json(res, 400, { error: err.message });
     }
   });
@@ -446,7 +494,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   });
 
   return {
-    server, dispatcher, auth, payments, store, restored,
+    server, dispatcher, auth, payments, wallets, store, restored,
     listen: (port = 3000) => new Promise((r) => server.listen(port, () => r(server.address().port))),
     close: () => new Promise((r) => {
       dispatcher.shutdown();

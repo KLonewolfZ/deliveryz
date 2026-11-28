@@ -14,6 +14,7 @@
 // - Demo mode only: the customer presses "simulate payment".
 
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
+import { Wallets, toSatang } from './wallets.js';
 
 export const PAYMENT_TTL_MS = 15 * 60_000;
 // Nobody owns 000-000-0000, so a demo QR can never send real money to a stranger.
@@ -62,8 +63,9 @@ export function maskTarget(target) {
 export class PaymentError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
 export class Payments {
-  constructor({ now = Date.now, promptPayId = DEMO_PROMPTPAY_ID, accountName = 'อิ่มไว (ตัวอย่าง)', webhookSecret = null, allowSimulate = false, ttlMs = PAYMENT_TTL_MS } = {}) {
+  constructor({ now = Date.now, promptPayId = DEMO_PROMPTPAY_ID, accountName = 'อิ่มไว (ตัวอย่าง)', webhookSecret = null, allowSimulate = false, ttlMs = PAYMENT_TTL_MS, wallets = null } = {}) {
     this.ttlMs = ttlMs;
+    this.wallets = wallets ?? new Wallets({ now });
     promptPayPayload(promptPayId, 1); // validate the id at start-up
     this.now = now;
     this.promptPayId = promptPayId;
@@ -83,16 +85,59 @@ export class Payments {
       orderId: order.id, customerId: order.customerId, method, amount, createdAt: this.now(), history: [],
       ...(method === 'promptpay'
         ? { status: 'PENDING', expiresAt: this.now() + this.ttlMs, qrPayload: promptPayPayload(this.promptPayId, amount) }
-        : { status: 'COLLECT_ON_DELIVERY' }),
+        : method === 'wallet' ? { status: 'PAID', paidAt: this.now(), paidVia: 'wallet' } : { status: 'COLLECT_ON_DELIVERY' }),
     };
+    // Throws (402) before anything is recorded when the balance is too low.
+    if (method === 'wallet') this.wallets.debit(order.customerId, toSatang(amount), 'order_payment', order.id, `ออเดอร์ #${order.id}`);
     this.#log(p, p.status);
     this.byId.set(p.id, p);
     this.byOrder.set(order.id, p);
     return p;
   }
 
+  /** A PromptPay QR that adds money to the customer's wallet once paid. */
+  createTopup(customerId, amountBaht) {
+    const satang = toSatang(amountBaht);
+    this.wallets.checkTopup(customerId, satang);
+    const amount = satang / 100;
+    const t = {
+      id: `top_${randomBytes(9).toString('base64url')}`, kind: 'topup',
+      ref: `IMT${randomBytes(4).toString('hex').toUpperCase()}`,
+      orderId: null, customerId, method: 'promptpay', amount, status: 'PENDING', createdAt: this.now(),
+      expiresAt: this.now() + this.ttlMs, qrPayload: promptPayPayload(this.promptPayId, amount), history: [],
+    };
+    this.#log(t, 'PENDING');
+    this.byId.set(t.id, t);
+    return t;
+  }
+
+  /** A top-up past its window is expired (checked lazily; money that still arrives is credited anyway). */
+  #expireTopup(t) {
+    if (t.kind === 'topup' && t.status === 'PENDING' && this.now() > t.expiresAt) { t.status = 'EXPIRED'; this.#log(t, 'EXPIRED'); }
+    return t;
+  }
+
+  topupsOf(customerId, limit = 20) {
+    return [...this.byId.values()].filter((t) => t.kind === 'topup' && t.customerId === customerId)
+      .map((t) => this.#expireTopup(t)).sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+  }
+
+  /** Refund a payment that is owed back by crediting the customer's wallet (instant, no bank transfer). */
+  refundToWallet(id) {
+    const p = this.byId.get(id);
+    if (!p || p.kind === 'topup') throw new PaymentError(404, 'payment not found');
+    if (p.status !== 'REFUND_PENDING') throw new PaymentError(409, `payment is ${p.status}`);
+    this.wallets.credit(p.customerId, toSatang(p.amount), 'refund', p.id, `คืนเงินออเดอร์ #${p.orderId}`);
+    p.status = 'REFUNDED'; p.refundedAt = this.now(); p.refundedTo = 'wallet'; p.refundNote = 'คืนเข้ากระเป๋าเงิน';
+    this.#log(p, 'REFUNDED', { to: 'wallet' });
+    return p;
+  }
+
   /** Put a saved payment back after a restart. */
-  restore(p) { this.byId.set(p.id, p); this.byOrder.set(p.orderId, p); }
+  restore(p) { this.byId.set(p.id, p); if (p.orderId) this.byOrder.set(p.orderId, p); }
+
+  /** Drop the in-memory record of an order whose creation was rolled back. */
+  forget(orderId) { const p = this.byOrder.get(orderId); if (p) { this.byId.delete(p.id); this.byOrder.delete(orderId); } }
 
   get(id) { return this.byId.get(id) ?? null; }
   forOrder(orderId) { return this.byOrder.get(orderId) ?? null; }
@@ -103,6 +148,15 @@ export class Payments {
     if (!p || p.method !== 'promptpay') throw new PaymentError(404, 'payment not found');
     if (p.status === 'PAID') return { payment: p, changed: false };
     if (amount != null && Math.abs(Number(amount) - p.amount) > 0.001) throw new PaymentError(409, 'amount does not match');
+    if (p.kind === 'topup') {
+      // Money that arrives is always credited, even after the QR expired: never keep it in limbo.
+      if (p.status !== 'PENDING' && p.status !== 'EXPIRED') throw new PaymentError(409, `top-up is ${p.status}`);
+      this.wallets.credit(p.customerId, toSatang(p.amount), 'topup', p.id, `เติมเงินพร้อมเพย์ ${p.ref}`);
+      const late = p.status === 'EXPIRED';
+      p.status = 'PAID'; p.paidAt = this.now(); p.transactionId = transactionId; p.paidVia = source;
+      this.#log(p, late ? 'PAID_AFTER_EXPIRY' : 'PAID', { source, transactionId });
+      return { payment: p, changed: true, topup: true };
+    }
     if (p.status !== 'PENDING') {
       // Money arrived for an order that already expired/cancelled: keep it on record so it gets refunded.
       if (p.status === 'EXPIRED' || p.status === 'CANCELLED') {
@@ -122,7 +176,12 @@ export class Payments {
     const p = this.byOrder.get(orderId);
     if (!p) return null;
     if (p.status === 'PENDING') { p.status = reason === 'payment_expired' ? 'EXPIRED' : 'CANCELLED'; this.#log(p, p.status, { reason }); }
-    else if (p.status === 'PAID') { p.status = 'REFUND_PENDING'; p.refundReason = reason; this.#log(p, 'REFUND_PENDING', { reason }); }
+    else if (p.status === 'PAID' && p.method === 'wallet') {
+      // Paid from the wallet: give it straight back to the wallet.
+      this.wallets.credit(p.customerId, toSatang(p.amount), 'refund', p.id, `คืนเงินออเดอร์ #${p.orderId}`);
+      p.status = 'REFUNDED'; p.refundReason = reason; p.refundedAt = this.now(); p.refundedTo = 'wallet';
+      this.#log(p, 'REFUNDED', { reason, to: 'wallet' });
+    } else if (p.status === 'PAID') { p.status = 'REFUND_PENDING'; p.refundReason = reason; this.#log(p, 'REFUND_PENDING', { reason }); }
     else if (p.status === 'COLLECT_ON_DELIVERY') { p.status = 'CANCELLED'; this.#log(p, 'CANCELLED', { reason }); }
     return p;
   }
@@ -158,8 +217,9 @@ export class Payments {
   /** What the customer (and the restaurant, for status) may see. */
   publicView(p) {
     if (!p) return null;
-    const { id, ref, method, status, amount, expiresAt, paidAt, refundedAt, createdAt } = p;
-    return { id, ref, method, status, amount, expiresAt, paidAt, refundedAt, createdAt,
+    this.#expireTopup(p);
+    const { id, ref, method, status, amount, expiresAt, paidAt, refundedAt, createdAt, kind = 'order', refundedTo = null } = p;
+    return { id, ref, method, status, amount, expiresAt, paidAt, refundedAt, createdAt, kind, refundedTo,
              ...(method === 'promptpay' ? { qrPayload: p.qrPayload, payee: { name: this.accountName, id: maskTarget(this.promptPayId), demo: this.isDemoAccount } } : {}),
              canSimulate: this.allowSimulate && status === 'PENDING' };
   }

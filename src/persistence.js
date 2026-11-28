@@ -21,7 +21,7 @@ export function attachStore(dispatcher, store) {
     if (status === 'DISSOLVED') return store.deleteJob(id);
     const j = d.jobs.get(id); if (j) store.saveJob(j);
   });
-  on('payment:update', (p) => store.savePayment(p));
+  on('payment:update', (p) => (p.kind === 'topup' ? store.saveTopup(p) : store.savePayment(p)));
   on('rating', ({ orderId }) => { const r = d.ratings.get(orderId); if (r) store.saveRating(r); });
   on('merchant:update', ({ key }) => { const m = d.merchants.get(key); if (m) store.saveMerchant(m); });
   on('rider:update', ({ id }) => { const s = d.riderStats(id); if (s) store.saveRider(s); });

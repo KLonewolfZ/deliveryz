@@ -33,6 +33,16 @@ const MIGRATIONS = [
    CREATE TABLE merchants (key TEXT PRIMARY KEY, data TEXT NOT NULL);
    CREATE TABLE riders (id TEXT PRIMARY KEY, data TEXT NOT NULL);
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // v2: customer wallet. Amounts are integer satang. The CHECK makes a negative balance impossible
+  // even if application code had a bug; UNIQUE(user, type, ref) makes every credit/debit idempotent.
+  `CREATE TABLE wallets (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0), updated_at INTEGER NOT NULL);
+   CREATE TABLE wallet_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL,
+                                balance_after INTEGER NOT NULL, ref TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL,
+                                UNIQUE (user_id, type, ref));
+   CREATE INDEX wallet_entries_user ON wallet_entries(user_id, id);
+   CREATE TABLE topups (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ref TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+                        amount REAL NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX topups_user ON topups(user_id, created_at);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -65,6 +75,13 @@ export class Store {
       merchant: q('INSERT OR REPLACE INTO merchants (key, data) VALUES (?, ?)'),
       rider: q('INSERT OR REPLACE INTO riders (id, data) VALUES (?, ?)'),
       setting: q('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'),
+      walletGet: q('SELECT balance FROM wallets WHERE user_id = ?'),
+      walletSet: q('INSERT INTO wallets (user_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'),
+      entryFind: q('SELECT * FROM wallet_entries WHERE user_id = ? AND type = ? AND ref = ?'),
+      entryAdd: q('INSERT INTO wallet_entries (user_id, type, amount, balance_after, ref, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      entries: q('SELECT id, type, amount, balance_after, ref, note, created_at FROM wallet_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?'),
+      topup: q(`INSERT INTO topups (id, user_id, ref, status, amount, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`),
     };
   }
 
@@ -106,6 +123,19 @@ export class Store {
   saveMerchant(m) { this.st.merchant.run(m.key, toJson(m)); }
   saveRider(r) { this.st.rider.run(r.id, toJson(r)); }
   saveSetting(key, value) { this.st.setting.run(key, toJson(value)); }
+  saveTopup(t) { this.st.topup.run(t.id, t.customerId, t.ref, t.status, t.amount, t.createdAt, toJson(t)); }
+
+  // ---------- wallet (amounts in satang) ----------
+  walletBalance(userId) { return this.st.walletGet.get(userId)?.balance ?? 0; }
+  walletEntry(userId, type, ref) { return this.st.entryFind.get(userId, type, ref) ?? null; }
+  walletEntries(userId, limit = 50) { return this.st.entries.all(userId, limit); }
+  /** Apply one signed amount and record it. Caller runs this inside a transaction. */
+  walletApply(userId, amount, type, ref, note, now) {
+    const balance = this.walletBalance(userId) + amount;
+    this.st.walletSet.run(userId, balance, now); // CHECK (balance >= 0) rejects overdrafts
+    this.st.entryAdd.run(userId, type, amount, balance, ref, note ?? null, now);
+    return balance;
+  }
 
   // ---------- reads ----------
   #all(sql, ...args) { return this.db.prepare(sql).all(...args).map((r) => JSON.parse(r.data)); }
@@ -131,9 +161,10 @@ export class Store {
     const payments = this.#all('SELECT data FROM payments WHERE status IN (\'PENDING\', \'REFUND_PENDING\') OR created_at >= ?', since)
       .filter((p) => ids.has(p.orderId) || p.status === 'REFUND_PENDING');
     const jobs = this.#all(`SELECT data FROM jobs WHERE status IN ('SEARCHING', 'OFFERED', 'ACTIVE')`);
+    const topups = this.#all('SELECT data FROM topups WHERE status = \'PENDING\' OR created_at >= ?', since);
     const settings = Object.fromEntries(this.db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, JSON.parse(r.value)]));
     return {
-      orders, jobs, payments, settings,
+      orders, jobs, payments, settings, topups,
       ratings: this.#all('SELECT data FROM ratings ORDER BY at'),
       merchants: this.#all('SELECT data FROM merchants'),
       riders: this.#all('SELECT data FROM riders'),
@@ -142,7 +173,7 @@ export class Store {
 
   counts() {
     const c = (t) => this.db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
-    return { users: c('users'), orders: c('orders'), payments: c('payments'), ratings: c('ratings'), jobs: c('jobs') };
+    return { users: c('users'), orders: c('orders'), payments: c('payments'), ratings: c('ratings'), jobs: c('jobs'), wallets: c('wallets'), topups: c('topups') };
   }
 
   /** Consistent copy of the live database to `path` (safe while the server runs). */

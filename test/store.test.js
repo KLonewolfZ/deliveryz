@@ -4,6 +4,7 @@ import { mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Auth } from '../src/auth.js';
 import { createServer } from '../src/server.js';
 import { as, wsAs, http, next, sleep } from './helpers.js';
@@ -14,11 +15,11 @@ const tmpDb = () => join(mkdtempSync(join(tmpdir(), 'db-')), 'delivery.db');
 test('schema migrations run once; reopening keeps the version; Sets survive as arrays', () => {
   const path = tmpDb();
   const a = new Store(path);
-  assert.equal(a.version, 1);
+  assert.equal(a.version, 2, 'v1 tables + v2 wallet tables');
   a.saveOrder({ id: 'o1', customerId: 'c', restaurantKey: 'r', status: 'SEARCHING', createdAt: Date.now(), declinedBy: new Set(['R1']) });
   a.close();
   const b = new Store(path);
-  assert.equal(b.version, 1);
+  assert.equal(b.version, 2);
   assert.deepEqual(b.loadState().orders[0].declinedBy, ['R1']);
   b.close();
 });
@@ -182,4 +183,20 @@ test('failed rider searches do not pile up job rows', async () => {
     await sleep(120); // ~10 retries with no rider online
     assert.equal(s.store.counts().jobs, 0);
   } finally { await s.stop(); }
+});
+
+test('an existing v1 database is upgraded to v2 without losing data', () => {
+  const path = tmpDb();
+  const a = new Store(path);
+  a.saveOrder({ id: 'old', restaurantKey: 'r', status: 'DELIVERED', createdAt: Date.now() });
+  a.close();
+  // roll the file back to what a v1 install looked like
+  const raw = new DatabaseSync(path);
+  raw.exec('DROP TABLE wallet_entries; DROP TABLE wallets; DROP TABLE topups; UPDATE schema_version SET version = 1;');
+  raw.close();
+  const b = new Store(path);
+  assert.equal(b.version, 2);
+  assert.equal(b.counts().orders, 1);
+  assert.equal(b.walletBalance('nobody'), 0);
+  b.close();
 });

@@ -306,7 +306,7 @@ function itemsHtml(o) {
   return `<ul class="items">${o.items.map((i) => `<li><span class="q">${i.qty}×</span><span class="n">${esc(i.name)}${i.note ? `<span class="note">${esc(i.note)}</span>` : ''}</span><span class="num">฿${i.price * i.qty}</span></li>`).join('')}</ul>
     ${o.note ? `<div class="cnote"><b>หมายเหตุลูกค้า:</b> ${esc(o.note)}</div>` : ''}
     <div class="total"><span>รวม ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ</span><span class="num">฿${o.subtotal}</span></div>
-    ${o.payment ? `<div class="muted" style="font-size:13px">${o.payment.method === 'promptpay' ? 'ลูกค้าชำระแล้วผ่านพร้อมเพย์' : 'เงินสด · ไรเดอร์เก็บจากลูกค้า'}</div>` : ''}`;
+    ${o.payment ? `<div class="muted" style="font-size:13px">${{ promptpay: 'ลูกค้าชำระแล้วผ่านพร้อมเพย์', wallet: 'ลูกค้าชำระแล้วผ่านกระเป๋าเงิน', cash: 'เงินสด · ไรเดอร์เก็บจากลูกค้า' }[o.payment.method]}</div>` : ''}`;
 }
 function riderHtml(o) {
   const eta = S.riderEta.get(o.id)?.etaToPickupMin ?? o.etaToPickupMin;

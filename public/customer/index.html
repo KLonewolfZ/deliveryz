@@ -112,6 +112,16 @@
   .rider-card { display:flex; gap:12px; align-items:center; }
   .avatar { width:44px; height:44px; border-radius:50%; background:var(--route); color:#fff; display:grid; place-items:center; font-weight:800; flex:none; }
   .cancelled { background:var(--warn-soft); border-radius:14px; padding:12px; }
+  .walletcard { background:linear-gradient(135deg, #00a651, #007a3d); color:#fff; border:0; }
+  .walbal { font-size:clamp(34px, 9vw, 44px); font-weight:800; line-height:1.15; margin:4px 0; }
+  .amts { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }
+  .amts .btn { padding:0 6px; min-height:48px; }
+  .ledger { list-style:none; margin:0; padding:0; }
+  .ledger li { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); }
+  .ledger li:last-child { border-bottom:0; }
+  .ledger .amt { font-weight:800; }
+  .ledger .amt.in { color:var(--accent); }
+  .radio:has(input:disabled) { opacity:.6; }
   .ppbadge { font-size:11px; font-weight:800; color:#fff; background:#113566; border-radius:6px; padding:3px 7px; letter-spacing:.3px; }
   .radio { align-items:flex-start; padding:12px; }
   .radio input { margin-top:3px; }
@@ -154,14 +164,15 @@
   .tag.bad { color:var(--danger); }
 
   nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:7; background:var(--bg); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom);
-             display:grid; grid-template-columns:1fr 1fr; }
+             display:grid; grid-template-columns:1fr 1fr 1fr; }
   nav.tabs a { min-height:60px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; font-size:13px; font-weight:600; color:var(--muted); text-decoration:none; position:relative; }
   nav.tabs a[aria-current="page"] { color:var(--accent); }
   nav.tabs svg { width:24px; height:24px; }
   .badge { position:absolute; top:6px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:99px; background:var(--danger); color:#fff; font-size:11px; display:grid; place-items:center; }
 
   #toast { position:fixed; left:16px; right:16px; bottom:calc(140px + env(safe-area-inset-bottom)); z-index:30; display:flex; justify-content:center; pointer-events:none; }
-  #toast.at-top { bottom:auto; top:calc(64px + env(safe-area-inset-top)); }
+  /* never cover a QR: whenever one is on screen (order payment or wallet top-up), toasts sit at the top */
+  #toast.at-top, body:has(.paycard) #toast { bottom:auto; top:calc(64px + env(safe-area-inset-top)); }
   #toast div { background:var(--ink); color:var(--bg); padding:12px 16px; border-radius:12px; font-size:15px; max-width:480px; box-shadow:var(--shadow); }
 </style>
 <script src="/shared/auth.js"></script>
@@ -173,6 +184,7 @@
 
 <nav class="tabs">
   <a href="#/" id="tabHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>สั่งอาหาร</a>
+  <a href="#/wallet" id="tabWallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg>กระเป๋าเงิน</a>
   <a href="#/orders" id="tabOrders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>ออเดอร์ของฉัน<span class="badge hidden" id="liveBadge">0</span></a>
 </nav>
 <div id="toast" class="hidden" aria-live="polite"><div id="toastText"></div></div>
@@ -259,12 +271,15 @@ const routes = [
   [/^#\/checkout$/, viewCheckout],
   [/^#\/o\/([\w-]+)$/, viewOrder],
   [/^#\/orders$/, viewOrders],
+  [/^#\/wallet$/, viewWallet],
+  [/^#\/wallet\/topup\/(top_[\w-]+)$/, viewTopup],
 ];
 let cleanup = null;
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
   const h = location.hash || '#/';
-  $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'false' : 'page');
+  $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/|wallet)/.test(h) ? 'false' : 'page');
+  $('tabWallet').setAttribute('aria-current', /^#\/wallet/.test(h) ? 'page' : 'false');
   $('tabOrders').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'page' : 'false');
   for (const [re, fn] of routes) { const m = h.match(re); if (m) { window.scrollTo(0, 0); await fn(...m.slice(1)); renderCartBar(); return; } }
   location.hash = '#/';
@@ -440,6 +455,8 @@ async function viewCheckout() {
   if (!S.restaurants.length) await loadRestaurants();
   const r = restaurant(S.cart.restaurantId);
   if (!r || !cartCount()) return go('#/');
+  S.checkoutKey = crypto.randomUUID?.() || String(Date.now()) + Math.random(); // same key on retries = no double charge
+  S.wallet = S.user ? await api('/api/wallet').catch(() => null) : null;
   $('root').innerHTML = `${topbar('ยืนยันคำสั่งซื้อ', `#/r/${r.id}`)}<main class="screen">
     <div class="card"><div class="between"><h2 style="margin:0">${esc(r.name)}</h2><a href="#/r/${esc(r.id)}" class="small" style="color:var(--accent); font-weight:700">แก้ไข</a></div>
       <div class="lines" style="margin-top:8px">${cartLines().map((l) => `<div class="between"><span>${l.qty}× ${esc(l.name)}</span><span class="num">${baht(l.price * l.qty)}</span></div>`).join('')}</div>
@@ -448,6 +465,8 @@ async function viewCheckout() {
       <span class="grow"><b>ส่งที่ ${esc(S.address.label)}</b><div class="muted small">${esc(S.address.detail)}${S.address.note ? ' · ' + esc(S.address.note) : ''} · ${km(r, S.address).toFixed(1)} กม.</div></span><span class="muted">›</span></a>
     <div class="card" id="priceCard"><div class="muted">กำลังคำนวณค่าส่ง…</div></div>
     <div class="card"><h2>ชำระเงิน</h2><div style="display:flex; flex-direction:column; gap:8px">
+      <label class="radio" id="walletOpt"><input type="radio" name="pay" value="wallet" ${store.get('payMethod', 'promptpay') === 'wallet' ? 'checked' : ''}>
+        <span class="grow"><b>กระเป๋าเงิน</b><div class="muted small" id="walletOptText">${S.wallet ? `คงเหลือ ${baht(S.wallet.balance)} · ตัดเงินทันที ร้านได้ออเดอร์เลย` : 'เข้าสู่ระบบเพื่อใช้กระเป๋าเงิน'}</div></span></label>
       <label class="radio"><input type="radio" name="pay" value="promptpay" ${store.get('payMethod', 'promptpay') === 'promptpay' ? 'checked' : ''}>
         <span class="grow"><b>พร้อมเพย์ (สแกน QR)</b><div class="muted small">จ่ายผ่านแอปธนาคารใดก็ได้ ร้านจะได้รับออเดอร์หลังชำระเงิน</div></span><span class="ppbadge" aria-hidden="true">PromptPay</span></label>
       <label class="radio"><input type="radio" name="pay" value="cash" ${store.get('payMethod', 'promptpay') === 'cash' ? 'checked' : ''}>
@@ -474,6 +493,7 @@ async function viewCheckout() {
       <div class="between total"><span>รวม</span><span class="num">${baht(cartSubtotal() + q.fee)}</span></div>
       <div class="lock num" id="lock">ล็อกราคานี้ไว้ ${Math.max(0, Math.floor(left / 60000))}:${String(Math.max(0, Math.floor(left / 1000) % 60)).padStart(2, '0')} นาที</div></div>`;
     $('place').disabled = false;
+    syncWalletOption(cartSubtotal() + q.fee);
     $('place').textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + q.fee)}`;
   };
   await refreshQuote();
@@ -489,13 +509,14 @@ async function viewCheckout() {
     try {
       const note = [S.cart.note.trim()].filter(Boolean).join(' · ');
       const order = await api('/api/orders', { restaurantId: r.id, dropoff: { lat: S.address.lat, lng: S.address.lng },
-        items: cartLines().map((l) => ({ id: l.id, qty: l.qty })), note: note || undefined, quoteId: q.id, paymentMethod: payMethod() });
+        items: cartLines().map((l) => ({ id: l.id, qty: l.qty })), note: note || undefined, quoteId: q.id, paymentMethod: payMethod(), idempotencyKey: S.checkoutKey });
       store.set(`addr:${order.id}`, S.address);
       S.cart = { restaurantId: null, items: {}, note: '' }; saveCart(); S.checkoutQuote = null;
       if (order.price.fee !== q.fee) toast(`ราคาหมดเวลาล็อก ค่าส่งจริง ${baht(order.price.fee)}`);
       go(`#/o/${order.id}`);
     } catch (err) {
       if (err.status === 401) { S.user = null; $('place').disabled = false; renderPrice(); signIn('เข้าสู่ระบบอีกครั้ง'); return; }
+      if (err.status === 402) { toast('ยอดในกระเป๋าเงินไม่พอ เติมเงินหรือเลือกวิธีชำระอื่น', 4000); $('place').disabled = false; renderPrice(); return; }
       toast(err.message === 'restaurant is closed' ? 'ร้านเพิ่งปิดชั่วคราว สั่งไม่ได้ตอนนี้' : 'สั่งไม่สำเร็จ ลองใหม่อีกครั้ง', 4000);
       $('place').disabled = false; renderPrice();
     }
@@ -511,7 +532,7 @@ const CANCELLABLE = ['AWAITING_PAYMENT', 'PENDING_RESTAURANT', 'SEARCHING', 'OFF
 function moneyNote(o) {
   const p = S.payment?.orderId === o.id ? S.payment : o.payment;
   if (p?.status === 'REFUND_PENDING') return ` คุณชำระไปแล้ว ${baht(p.amount)} ทีมงานจะโอนคืนให้ (อ้างอิง ${p.ref})`;
-  if (p?.status === 'REFUNDED') return ` คืนเงิน ${baht(p.amount)} ให้แล้ว`;
+  if (p?.status === 'REFUNDED') return p.refundedTo === 'wallet' ? ` คืน ${baht(p.amount)} เข้ากระเป๋าเงินแล้ว` : ` คืนเงิน ${baht(p.amount)} ให้แล้ว`;
   return ' คุณจะไม่ถูกเก็บเงิน';
 }
 const PAY_TH = { PENDING: 'รอชำระ', PAID: 'ชำระแล้ว', COLLECT_ON_DELIVERY: 'จ่ายไรเดอร์ตอนรับอาหาร', COLLECTED: 'จ่ายเงินสดแล้ว',
@@ -582,7 +603,7 @@ async function viewOrder(id) {
         ${o.note ? `<div class="muted small">หมายเหตุ: ${esc(o.note)}</div>` : ''}
         <div class="between"><span>ค่าส่ง${o.price.multiplier > 1 ? ` (×${o.price.multiplier.toFixed(2)})` : ''}</span><span class="num">${baht(o.price.fee)}</span></div>
         <div class="between total"><span>รวม</span><span class="num">${baht(o.subtotal + o.price.fee)}</span></div>
-        ${o.payment ? `<div class="between small"><span class="muted">${o.payment.method === 'promptpay' ? 'พร้อมเพย์' : 'เงินสดปลายทาง'}</span><span class="paytag ${['PAID', 'COLLECTED', 'REFUNDED'].includes((S.payment?.orderId === o.id ? S.payment : o.payment).status) ? 'ok' : ''}">${PAY_TH[(S.payment?.orderId === o.id ? S.payment : o.payment).status] ?? ''}</span></div>` : ''}</div>
+        ${o.payment ? `<div class="between small"><span class="muted">${{ promptpay: 'พร้อมเพย์', wallet: 'กระเป๋าเงิน', cash: 'เงินสดปลายทาง' }[o.payment.method]}</span><span class="paytag ${['PAID', 'COLLECTED', 'REFUNDED'].includes((S.payment?.orderId === o.id ? S.payment : o.payment).status) ? 'ok' : ''}">${PAY_TH[(S.payment?.orderId === o.id ? S.payment : o.payment).status] ?? ''}</span></div>` : ''}</div>
         ${addr ? `<div class="muted small" style="margin-top:8px">ส่งที่ ${esc(addr.label)} · ${esc(addr.detail)}${addr.note ? ' · ' + esc(addr.note) : ''}</div>` : ''}</div>
       ${CANCELLABLE.includes(o.status) ? '<button class="btn btn-danger btn-block" id="cancel">ยกเลิกออเดอร์</button><div class="muted small" style="text-align:center">ยกเลิกได้จนกว่าไรเดอร์จะรับงาน</div>' : ''}
       ${['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status) && restaurant(o.restaurantKey) ? '<button class="btn btn-primary btn-block" id="again">สั่งอีกครั้ง</button>' : ''}`;
@@ -755,6 +776,92 @@ async function viewOrder(id) {
 // ====================== order history ======================
 const STATUS_TAG = { AWAITING_PAYMENT: ['รอชำระเงิน', 'live'], PENDING_RESTAURANT: ['รอร้านยืนยัน', 'live'], SEARCHING: ['กำลังเตรียม', 'live'], OFFERED: ['กำลังเตรียม', 'live'],
   ASSIGNED: ['ไรเดอร์กำลังไปร้าน', 'live'], PICKED_UP: ['กำลังมาส่ง', 'live'], DELIVERED: ['ส่งแล้ว', ''], CANCELLED: ['ยกเลิก', 'bad'], NO_RIDER: ['ไม่มีไรเดอร์', 'bad'] };
+// ====================== wallet ======================
+const ENTRY_TH = { topup: 'เติมเงินพร้อมเพย์', order_payment: 'ชำระค่าอาหาร', refund: 'คืนเงิน' };
+async function viewWallet() {
+  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">กระเป๋าเงิน</h1></header><main class="screen" id="wal"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user) {
+    $('wal').innerHTML = `<div class="card" style="text-align:center"><p class="muted">เข้าสู่ระบบเพื่อใช้กระเป๋าเงิน จ่ายค่าอาหารได้ในแตะเดียว และรับเงินคืนทันทีเมื่อออเดอร์ถูกยกเลิก</p><button class="btn btn-primary" id="walLogin">เข้าสู่ระบบ / สมัคร</button></div>`;
+    $('walLogin').addEventListener('click', async () => { if (await signIn()) viewWallet(); });
+    return;
+  }
+  let w;
+  try { w = await api('/api/wallet'); } catch { $('wal').innerHTML = '<div class="muted">โหลดกระเป๋าเงินไม่ได้ ลองใหม่อีกครั้ง</div>'; return; }
+  S.wallet = w;
+  const room = w.limits.maxBalance - w.balance;
+  const presets = [100, 300, 500, 1000].filter((a) => a >= w.limits.minTopup && a <= Math.min(w.limits.maxTopup, room));
+  $('wal').innerHTML = `
+    <div class="card walletcard"><div class="small" style="opacity:.85">ยอดเงินคงเหลือ</div><div class="walbal num">${baht(w.balance)}</div>
+      <div class="small" style="opacity:.85">ใช้จ่ายค่าอาหารได้ทันที · เงินคืนเข้ามาที่นี่อัตโนมัติ</div></div>
+    ${w.pendingTopups.length ? `<a class="card" href="#/wallet/topup/${esc(w.pendingTopups[0].id)}" style="text-decoration:none">มี QR เติมเงิน ${baht(w.pendingTopups[0].amount)} ที่ยังไม่ได้จ่าย · <b style="color:var(--accent)">เปิด QR</b></a>` : ''}
+    <div class="card"><h2>เติมเงินด้วยพร้อมเพย์</h2>
+      ${room < w.limits.minTopup ? `<div class="muted">ยอดเงินเต็มวงเงินสูงสุด ${baht(w.limits.maxBalance)} แล้ว</div>` : `
+      <div class="amts">${presets.map((a) => `<button class="btn btn-ghost" data-topup="${a}">${baht(a)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><input type="text" inputmode="numeric" id="topAmt" placeholder="จำนวนอื่น (บาท)" style="flex:1">
+        <button class="btn btn-primary" id="topGo">เติมเงิน</button></div>
+      <div class="muted small" style="margin-top:6px">ครั้งละ ${baht(w.limits.minTopup)}–${baht(w.limits.maxTopup)} · ยอดรวมในกระเป๋าไม่เกิน ${baht(w.limits.maxBalance)}</div>`}</div>
+    <div class="card"><h2>รายการล่าสุด</h2>${w.entries.length ? `<ul class="ledger">${w.entries.map((e) => `<li>
+      <span class="grow"><b>${esc(ENTRY_TH[e.type] ?? e.type)}</b><div class="muted small">${new Date(e.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.note ? ' · ' + esc(e.note) : ''}</div></span>
+      <span class="num amt ${e.amount > 0 ? 'in' : ''}">${e.amount > 0 ? '+' : '−'}${baht(Math.abs(e.amount))}</span></li>`).join('')}</ul>` : '<div class="muted">ยังไม่มีรายการ</div>'}</div>`;
+  const start = async (amount) => {
+    try { const t = await api('/api/wallet/topups', { amount }); go(`#/wallet/topup/${t.id}`); }
+    catch (err) { toast(err.message.startsWith('wallet balance cannot exceed') ? `เติมได้อีกไม่เกิน ${baht(room)}` : err.message.startsWith('top-up must be') ? `เติมได้ครั้งละ ${baht(w.limits.minTopup)}–${baht(w.limits.maxTopup)}` : 'สร้าง QR ไม่สำเร็จ'); }
+  };
+  $('wal').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-topup]'); if (b) return start(Number(b.dataset.topup));
+    if (e.target.id === 'topGo') { const v = Number(String($('topAmt').value).replace(/[^\d.]/g, '')); if (!v) return toast('ใส่จำนวนเงินที่ต้องการเติม'); start(v); }
+  });
+}
+async function viewTopup(id) {
+  $('root').innerHTML = `${topbar('เติมเงิน', '#/wallet')}<main class="screen" id="top"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user && !(await signIn())) return go('#/');
+  let t;
+  try { t = await api(`/api/wallet/topups/${id}`); } catch { $('top').innerHTML = '<div class="muted">ไม่พบรายการเติมเงินนี้</div>'; return; }
+  const qr = `/api/wallet/topups/${t.id}/qr.png`;
+  const render = () => {
+    if (t.status === 'PAID') {
+      $('top').innerHTML = `<div class="card" style="text-align:center"><div style="font-size:44px">✓</div><h2>เติมเงิน ${baht(t.amount)} สำเร็จ</h2>
+        <div class="muted">ยอดคงเหลือ ${baht(t.balance)}</div><a class="btn btn-primary btn-block" href="#/wallet" style="margin-top:12px">กลับไปกระเป๋าเงิน</a></div>`;
+      return;
+    }
+    if (t.status === 'EXPIRED') {
+      $('top').innerHTML = `<div class="card"><h2>QR นี้หมดเวลาแล้ว</h2><p class="muted">ถ้าคุณโอนไปแล้ว ไม่ต้องกังวล เงินจะเข้ากระเป๋าเมื่อระบบได้รับ ถ้ายังไม่ได้โอน สร้าง QR ใหม่ได้เลย</p>
+        <a class="btn btn-primary btn-block" href="#/wallet">สร้าง QR ใหม่</a></div>`;
+      return;
+    }
+    $('top').innerHTML = `<div class="paycard"><div class="payhead"><b>PromptPay · พร้อมเพย์</b><span class="small">เติมเงินเข้ากระเป๋า</span></div>
+      <div class="paybody">
+        ${t.payee.demo ? '<div class="demo-warn">QR ตัวอย่างสำหรับทดสอบ ปลายทางคือ 000-000-0000 ซึ่งไม่มีเจ้าของ ห้ามโอนเงินจริง</div>' : ''}
+        <div class="muted small">ยอดเติมเงิน</div><div class="payamt num">${baht(t.amount)}</div>
+        <div class="qr"><img src="${qr}" alt="QR พร้อมเพย์ เติมเงิน ${baht(t.amount)}" width="640" height="640"></div>
+        <div class="small">ชื่อบัญชี <b>${esc(t.payee.name)}</b> · ${esc(t.payee.id)}</div>
+        <div class="small muted">หมดเวลาใน <b class="num" id="topLeft">--:--</b> · อ้างอิง ${esc(t.ref)}</div>
+        <ol class="paysteps"><li>บันทึก QR หรือแคปหน้าจอ</li><li>สแกนจากแอปธนาคาร ตรวจยอด <b>${baht(t.amount)}</b> แล้วยืนยัน</li><li>เงินเข้ากระเป๋าอัตโนมัติ หน้านี้จะอัปเดตเอง</li></ol>
+        <div class="payrow"><a class="btn btn-ghost" href="${qr}" download="topup-${esc(t.ref)}.png">บันทึก QR</a>
+          ${t.canSimulate ? '<button class="btn btn-primary" id="simTop">จำลองว่าจ่ายแล้ว</button>' : ''}</div>
+        ${t.canSimulate ? '<div class="muted small">ปุ่มจำลองมีเฉพาะโหมดทดลอง</div>' : ''}</div></div>`;
+  };
+  render();
+  const tick = () => { const el = $('topLeft'); if (!el) return; const left = t.expiresAt - Date.now(); el.textContent = `${Math.max(0, Math.floor(left / 60000))}:${String(Math.max(0, Math.floor(left / 1000) % 60)).padStart(2, '0')}`; };
+  tick();
+  const ticker = setInterval(tick, 1000);
+  // No WebSocket for top-ups: check every 3 s until the money is in (or the QR expires).
+  const poll = setInterval(async () => {
+    try {
+      const n = await api(`/api/wallet/topups/${id}`);
+      if (n.status !== t.status) { t = n; render(); if (n.status === 'PAID') { toast(`เติมเงิน ${baht(n.amount)} เข้ากระเป๋าแล้ว`, 4000); try { navigator.vibrate?.([80, 60, 80]); } catch {} } }
+      if (n.status !== 'PENDING') { clearInterval(poll); clearInterval(ticker); }
+    } catch {}
+  }, 3000);
+  $('top').addEventListener('click', async (e) => {
+    if (e.target.id !== 'simTop') return;
+    e.target.disabled = true;
+    try { t = await api(`/api/wallet/topups/${id}/simulate-paid`, {}); render(); toast(`เติมเงิน ${baht(t.amount)} เข้ากระเป๋าแล้ว`); }
+    catch { e.target.disabled = false; toast('จำลองไม่สำเร็จ'); }
+  });
+  cleanup = () => { clearInterval(poll); clearInterval(ticker); };
+}
+
 async function viewOrders() {
   $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">ออเดอร์ของฉัน</h1></header><main class="screen" id="hist"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user) {
@@ -778,7 +885,20 @@ function updateLiveBadge() {
   $('liveBadge').textContent = live; $('liveBadge').classList.toggle('hidden', !live);
 }
 
-function payMethod() { const v = document.querySelector('input[name=pay]:checked')?.value || 'promptpay'; store.set('payMethod', v); return v; }
+function payMethod() {
+  const el = document.querySelector('input[name=pay]:checked');
+  const v = el && !el.disabled ? el.value : 'promptpay';
+  store.set('payMethod', v); return v;
+}
+/** Enable the wallet option only when the balance covers the total. */
+function syncWalletOption(total) {
+  const opt = document.querySelector('input[name=pay][value=wallet]'); if (!opt) return;
+  const enough = S.wallet && S.wallet.balance >= total;
+  opt.disabled = !enough;
+  if (!enough && opt.checked) document.querySelector('input[name=pay][value=promptpay]').checked = true;
+  if (S.wallet) $('walletOptText').innerHTML = enough ? `คงเหลือ ${baht(S.wallet.balance)} · ตัดเงินทันที ร้านได้ออเดอร์เลย`
+    : `คงเหลือ ${baht(S.wallet.balance)} ไม่พอ · <a href="#/wallet" style="color:var(--accent); font-weight:700">เติมเงิน</a>`;
+}
 document.addEventListener('change', (e) => { if (e.target.name === 'pay') { payMethod(); const b = $('place'); if (b && S.checkoutQuote) b.textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + S.checkoutQuote.fee)}`; } });
 
 // ---------- account ----------

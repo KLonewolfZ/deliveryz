@@ -288,15 +288,19 @@ async function loadMoney() {
     document.getElementById('money').innerHTML =
       refunds.map((p) => `<div class="order"><div class="top"><b>ต้องคืนเงิน ${bahtH(p.amount)}</b><span class="badge" style="color:var(--offer)">คืนเงิน</span></div>
         <div class="muted">ออเดอร์ #${escH(p.orderId)} · อ้างอิง ${escH(p.ref)} · ${escH(REASON[p.refundReason] ?? p.refundReason ?? '')}</div>
-        <div style="margin-top:6px"><button class="opsbtn ok" data-refunded="${escH(p.id)}">โอนคืนแล้ว</button></div></div>`).join('') +
-      waiting.map((p) => `<div class="order"><div class="top"><b>รอรับเงิน ${bahtH(p.amount)}</b><span class="muted">${new Date(p.expiresAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} หมดเวลา</span></div>
-        <div class="muted">ออเดอร์ #${escH(p.orderId)} · อ้างอิง ${escH(p.ref)}</div>
+        <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap"><button class="opsbtn ok" data-towallet="${escH(p.id)}">คืนเข้ากระเป๋าเงิน (ทันที)</button><button class="opsbtn" data-refunded="${escH(p.id)}">โอนคืนทางธนาคารแล้ว</button></div></div>`).join('') +
+      waiting.map((p) => `<div class="order"><div class="top"><b>${p.kind === 'topup' ? 'เติมเงินกระเป๋า' : 'รอรับเงิน'} ${bahtH(p.amount)}</b><span class="muted">${new Date(p.expiresAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} หมดเวลา</span></div>
+        <div class="muted">${p.kind === 'topup' ? 'เติมเงินกระเป๋า' : `ออเดอร์ #${escH(p.orderId)}`} · อ้างอิง ${escH(p.ref)}</div>
         <div style="margin-top:6px"><button class="opsbtn" data-confirm="${escH(p.id)}" data-amount="${p.amount}">ยืนยันว่าเงินเข้าแล้ว</button></div></div>`).join('');
   } catch {}
 }
 document.getElementById('money').addEventListener('click', async (e) => {
-  const c = e.target.closest('[data-confirm]'), r = e.target.closest('[data-refunded]');
-  if (c) {
+  const c = e.target.closest('[data-confirm]'), r = e.target.closest('[data-refunded]'), w = e.target.closest('[data-towallet]');
+  if (w) {
+    if (!confirm('คืนเงินเข้ากระเป๋าเงินของลูกค้าทันที?')) return;
+    const res = await fetch(`/api/admin/payments/${w.dataset.towallet}/refund-to-wallet`, { method: 'POST' });
+    log(res.ok ? 'คืนเงินเข้ากระเป๋าเงินลูกค้าแล้ว' : 'คืนเงินไม่สำเร็จ');
+  } else if (c) {
     if (!confirm(`ตรวจในบัญชีธนาคารแล้วว่ามีเงินเข้า ${bahtH(c.dataset.amount)} จริง?`)) return;
     const res = await fetch(`/api/admin/payments/${c.dataset.confirm}/confirm`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount: Number(c.dataset.amount) }) });
     log(res.ok ? 'ยืนยันรับเงินแล้ว ส่งออเดอร์ให้ร้าน' : 'ยืนยันไม่สำเร็จ');

@@ -69,7 +69,7 @@ export class Dispatcher extends EventEmitter {
    *   gets it back on reconnect).
    * Nothing is emitted, so restoring never re-writes the database.
    */
-  restore({ orders = [], jobs = [], payments = [], ratings = [], merchants = [], riders = [], settings = {} } = {}) {
+  restore({ orders = [], jobs = [], payments = [], topups = [], ratings = [], merchants = [], riders = [], settings = {} } = {}) {
     const now = this.now();
     for (const m of merchants) this.merchants.set(m.key, m);
     for (const r of riders) {
@@ -77,7 +77,7 @@ export class Dispatcher extends EventEmitter {
       Object.assign(rec, { earnings: r.earnings ?? 0, completed: r.completed ?? [], offers: r.offers ?? 0, accepts: r.accepts ?? 0 });
     }
     for (const r of ratings) this.ratings.byOrder.set(r.orderId, r);
-    for (const p of payments) this.payments.restore(p);
+    for (const p of [...payments, ...topups]) this.payments.restore(p);
     for (const j of jobs) { j.declinedBy = new Set(j.declinedBy ?? []); j.offer = null; this.jobs.set(j.id, j); }
     for (const o of orders) { o.declinedBy = new Set(o.declinedBy ?? []); o.offer = null; this.orders.set(o.id, o); }
     if (settings.pricing) {
@@ -183,7 +183,7 @@ export class Dispatcher extends EventEmitter {
 
   createOrder({ pickup, dropoff, customerId = null, restaurant = null, restaurantId = null, quoteId = null,
                 items = [], note = null, paymentMethod = 'cash' }) {
-    if (!['cash', 'promptpay'].includes(paymentMethod)) throw new Error('unknown payment method');
+    if (!['cash', 'promptpay', 'wallet'].includes(paymentMethod)) throw new Error('unknown payment method');
     for (const p of [pickup, dropoff]) {
       if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) throw new Error('pickup and dropoff need lat/lng');
     }
@@ -205,20 +205,28 @@ export class Dispatcher extends EventEmitter {
       acceptBy: null, etaToPickupMin: null, releasedAt: null,
     };
     this.orders.set(order.id, order);
-    const payment = this.payments.create(order, paymentMethod);
-
-    if (paymentMethod === 'promptpay') {
-      // Nobody (restaurant, riders) sees the order until the money is in.
-      order.status = 'AWAITING_PAYMENT';
-      this.#log(order, 'AWAITING_PAYMENT', { paymentId: payment.id });
-      this.#setTimer(`pay:${order.id}`, payment.expiresAt - this.now(), () => {
-        if (order.status === 'AWAITING_PAYMENT') { order.cancelReason = 'payment_expired'; this.cancelOrder(order.id); }
-      });
-      this.emit('order:update', this.publicOrder(order));
+    // If anything below fails (wallet too low, the database refusing a write), the caller's transaction
+    // rolls the money back; this takes the half-made order out of memory so both sides agree.
+    try {
+      const payment = this.payments.create(order, paymentMethod); // wallet: throws 402 if the balance is short
+      if (paymentMethod === 'promptpay') {
+        // Nobody (restaurant, riders) sees the order until the money is in.
+        order.status = 'AWAITING_PAYMENT';
+        this.#log(order, 'AWAITING_PAYMENT', { paymentId: payment.id });
+        this.#setTimer(`pay:${order.id}`, payment.expiresAt - this.now(), () => {
+          if (order.status === 'AWAITING_PAYMENT') { order.cancelReason = 'payment_expired'; this.cancelOrder(order.id); }
+        });
+        this.emit('order:update', this.publicOrder(order));
+        return this.publicOrder(order);
+      }
+      this.#release(order);
       return this.publicOrder(order);
+    } catch (err) {
+      for (const t of [`pay:${order.id}`, `merchant:${order.id}`]) this.#clearTimer(t);
+      this.orders.delete(order.id);
+      this.payments.forget(order.id);
+      throw err;
     }
-    this.#release(order);
-    return this.publicOrder(order);
   }
 
   /** A payment was confirmed (gateway webhook, admin, or demo). Releases the order to the restaurant. */
@@ -702,7 +710,7 @@ export class Dispatcher extends EventEmitter {
              createdAt, restaurant, offer: o.offer ?? null, history, price, restaurantKey, items, note, subtotal,
              prepMin, readyAt, foodReady, cancelReason, acceptBy, etaToPickupMin, dispatchAt,
              rated: this.ratings.has(id), restaurantLateMin: this.restaurantLateMin(o), releasedAt: o.releasedAt,
-             payment: (({ id: pid, method, status: ps, amount, ref } = {}) => pid ? { id: pid, method, status: ps, amount, ref } : null)(this.payments.forOrder(id) ?? {}) };
+             payment: (({ id: pid, method, status: ps, amount, ref, refundedTo = null } = {}) => pid ? { id: pid, method, status: ps, amount, ref, refundedTo } : null)(this.payments.forOrder(id) ?? {}) };
   }
 
   publicJob(j) {
