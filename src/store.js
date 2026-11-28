@@ -1,0 +1,155 @@
+// SQLite storage (Node's built-in node:sqlite, no extra packages).
+//
+// Every change is written through as it happens (synchronously, so a payment is on disk
+// before the HTTP response that confirmed it). Rows keep a few indexed columns for lookups
+// plus the full record as JSON, so the record shape can grow without schema churn.
+//
+//   const store = new Store('data/delivery.db');   // or ':memory:' in tests
+//   store.saveOrder(order); store.load(); store.backup('backup.db');
+
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, chmodSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+// Each entry runs once, in order; the applied version is stored in the database.
+const MIGRATIONS = [
+  `CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL, phone TEXT NOT NULL, data TEXT NOT NULL);
+   CREATE UNIQUE INDEX users_role_phone ON users(role, phone);
+   CREATE TABLE sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL, expires_at INTEGER NOT NULL);
+   CREATE INDEX sessions_user ON sessions(user_id);
+   CREATE TABLE orders (id TEXT PRIMARY KEY, customer_id TEXT, restaurant_key TEXT NOT NULL, status TEXT NOT NULL,
+                        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX orders_customer ON orders(customer_id, created_at);
+   CREATE INDEX orders_restaurant ON orders(restaurant_key, created_at);
+   CREATE INDEX orders_status ON orders(status);
+   CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL, rider_id TEXT, data TEXT NOT NULL);
+   CREATE INDEX jobs_status ON jobs(status);
+   CREATE TABLE payments (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, ref TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+                          method TEXT NOT NULL, amount REAL NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX payments_status ON payments(status);
+   CREATE TABLE ratings (order_id TEXT PRIMARY KEY, rider_id TEXT, restaurant_key TEXT, at INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX ratings_rider ON ratings(rider_id);
+   CREATE INDEX ratings_restaurant ON ratings(restaurant_key);
+   CREATE TABLE merchants (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+   CREATE TABLE riders (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+];
+
+const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
+
+// Sets do not survive JSON; store them as arrays.
+const toJson = (obj) => JSON.stringify(obj, (k, v) => (v instanceof Set ? [...v] : v));
+
+export class Store {
+  constructor(path = ':memory:') {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.path = path;
+    this.db = new DatabaseSync(path);
+    if (path !== ':memory:') chmodSync(path, 0o600); // accounts and payments: owner only
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.#migrate();
+    const q = (sql) => this.db.prepare(sql);
+    this.st = {
+      user: q('INSERT INTO users (id, role, phone, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET role = excluded.role, phone = excluded.phone, data = excluded.data'),
+      session: q('INSERT OR REPLACE INTO sessions (hash, user_id, role, expires_at) VALUES (?, ?, ?, ?)'),
+      delSession: q('DELETE FROM sessions WHERE hash = ?'),
+      delUserSessions: q('DELETE FROM sessions WHERE user_id = ?'),
+      purgeSessions: q('DELETE FROM sessions WHERE expires_at <= ?'),
+      order: q(`INSERT INTO orders (id, customer_id, restaurant_key, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at, data = excluded.data`),
+      delJob: q('DELETE FROM jobs WHERE id = ?'),
+      job: q('INSERT INTO jobs (id, status, rider_id, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, rider_id = excluded.rider_id, data = excluded.data'),
+      payment: q(`INSERT INTO payments (id, order_id, ref, status, method, amount, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`),
+      rating: q('INSERT OR REPLACE INTO ratings (order_id, rider_id, restaurant_key, at, data) VALUES (?, ?, ?, ?, ?)'),
+      merchant: q('INSERT OR REPLACE INTO merchants (key, data) VALUES (?, ?)'),
+      rider: q('INSERT OR REPLACE INTO riders (id, data) VALUES (?, ?)'),
+      setting: q('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'),
+    };
+  }
+
+  #migrate() {
+    this.db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
+    const row = this.db.prepare('SELECT version FROM schema_version').get();
+    let v = row ? row.version : 0;
+    if (!row) this.db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
+    while (v < MIGRATIONS.length) {
+      this.transaction(() => {
+        this.db.exec(MIGRATIONS[v]);
+        this.db.prepare('UPDATE schema_version SET version = ?').run(v + 1);
+      });
+      v += 1;
+    }
+    this.version = v;
+  }
+
+  /** Run fn inside one transaction (all or nothing). Nested calls join the outer one. */
+  transaction(fn) {
+    if (this.inTx) return fn();
+    this.inTx = true;
+    this.db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); this.db.exec('COMMIT'); return r; }
+    catch (err) { this.db.exec('ROLLBACK'); throw err; }
+    finally { this.inTx = false; }
+  }
+
+  // ---------- writes ----------
+  saveUser(u) { this.st.user.run(u.id, u.role, u.phone, toJson(u)); }
+  saveSession(hash, s) { this.st.session.run(hash, s.userId, s.role, s.expiresAt); }
+  deleteSession(hash) { this.st.delSession.run(hash); }
+  deleteUserSessions(userId) { this.st.delUserSessions.run(userId); }
+  saveOrder(o) { this.st.order.run(o.id, o.customerId ?? null, o.restaurantKey, o.status, o.createdAt, Date.now(), toJson(o)); }
+  saveJob(j) { this.st.job.run(j.id, j.status, j.riderId ?? null, toJson(j)); }
+  deleteJob(id) { this.st.delJob.run(id); }
+  savePayment(p) { this.st.payment.run(p.id, p.orderId, p.ref, p.status, p.method, p.amount, p.createdAt, toJson(p)); }
+  saveRating(r) { this.st.rating.run(r.orderId, r.riderId ?? null, r.restaurantKey ?? null, r.at, toJson(r)); }
+  saveMerchant(m) { this.st.merchant.run(m.key, toJson(m)); }
+  saveRider(r) { this.st.rider.run(r.id, toJson(r)); }
+  saveSetting(key, value) { this.st.setting.run(key, toJson(value)); }
+
+  // ---------- reads ----------
+  #all(sql, ...args) { return this.db.prepare(sql).all(...args).map((r) => JSON.parse(r.data)); }
+
+  loadAuth(now = Date.now()) {
+    this.st.purgeSessions.run(now);
+    return {
+      users: this.#all('SELECT data FROM users'),
+      sessions: this.db.prepare('SELECT hash, user_id, role, expires_at FROM sessions').all()
+        .map((s) => [s.hash, { userId: s.user_id, role: s.role, expiresAt: s.expires_at }]),
+    };
+  }
+
+  /**
+   * What the running system needs in memory: every unfinished order, finished orders of the last
+   * `keepDays` (history screens, today's stats), their jobs and payments, all ratings (scores),
+   * merchants, rider stats and settings. Older finished orders stay in the database only.
+   */
+  loadState({ keepDays = 7, now = Date.now() } = {}) {
+    const since = now - keepDays * 24 * 3600_000;
+    const orders = this.#all(`SELECT data FROM orders WHERE status NOT IN (${FINAL.map(() => '?').join(',')}) OR created_at >= ? ORDER BY created_at`, ...FINAL, since);
+    const ids = new Set(orders.map((o) => o.id));
+    const payments = this.#all('SELECT data FROM payments WHERE status IN (\'PENDING\', \'REFUND_PENDING\') OR created_at >= ?', since)
+      .filter((p) => ids.has(p.orderId) || p.status === 'REFUND_PENDING');
+    const jobs = this.#all(`SELECT data FROM jobs WHERE status IN ('SEARCHING', 'OFFERED', 'ACTIVE')`);
+    const settings = Object.fromEntries(this.db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, JSON.parse(r.value)]));
+    return {
+      orders, jobs, payments, settings,
+      ratings: this.#all('SELECT data FROM ratings ORDER BY at'),
+      merchants: this.#all('SELECT data FROM merchants'),
+      riders: this.#all('SELECT data FROM riders'),
+    };
+  }
+
+  counts() {
+    const c = (t) => this.db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+    return { users: c('users'), orders: c('orders'), payments: c('payments'), ratings: c('ratings'), jobs: c('jobs') };
+  }
+
+  /** Consistent copy of the live database to `path` (safe while the server runs). */
+  backup(path) {
+    mkdirSync(dirname(path), { recursive: true });
+    this.db.prepare('VACUUM INTO ?').run(path);
+  }
+
+  close() { if (!this.closed) { this.closed = true; this.db.close(); } }
+}

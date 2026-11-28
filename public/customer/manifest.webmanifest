@@ -1,0 +1,13 @@
+{
+  "name": "สั่งอาหาร",
+  "short_name": "Food",
+  "description": "สั่งอาหารจากร้านใกล้คุณ ติดตามไรเดอร์แบบสด",
+  "start_url": "/customer/",
+  "scope": "/customer/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#00a651",
+  "lang": "th",
+  "icons": [{ "src": "/customer/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

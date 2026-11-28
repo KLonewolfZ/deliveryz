@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#00a651">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Restaurant</title>
+<link rel="manifest" href="/merchant/manifest.webmanifest">
+<link rel="icon" href="/merchant/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/merchant/icon.svg">
+<style>
+  :root {
+    --bg:#ffffff; --surface:#f4f6f8; --card:#ffffff; --ink:#1d2127; --muted:#5f6b76; --line:#e3e7eb;
+    --accent:#00a651; --accent-ink:#ffffff; --warn:#d97706; --warn-soft:#fff4e5; --danger:#c62828; --info:#2563eb;
+    --shadow:0 2px 10px rgba(0,0,0,.07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1215; --surface:#171b20; --card:#1d2228; --ink:#e8ebee; --muted:#9aa4ae; --line:#2b323a;
+            --warn-soft:#3a2a12; --info:#5b8def; --shadow:0 2px 10px rgba(0,0,0,.4); }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; min-height:100%; }
+  body { font:16px/1.45 system-ui, -apple-system, "Noto Sans Thai", sans-serif; background:var(--surface); color:var(--ink); }
+  button, select { font:inherit; color:inherit; }
+  button { border:0; background:none; cursor:pointer; }
+  .hidden { display:none !important; }
+  .muted { color:var(--muted); }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* ---------- login ---------- */
+  #login { max-width:520px; margin:0 auto; padding:calc(28px + env(safe-area-inset-top)) 16px 28px; display:flex; flex-direction:column; gap:14px; }
+  #login h1 { margin:0; font-size:28px; }
+  .pick { display:flex; flex-direction:column; gap:10px; }
+  .pick button { text-align:left; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; min-height:60px;
+                 display:flex; justify-content:space-between; align-items:center; gap:12px; box-shadow:var(--shadow); }
+  .pick button b { font-size:17px; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--surface); color:var(--muted); white-space:nowrap; }
+
+  /* ---------- header ---------- */
+  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line);
+           padding:calc(10px + env(safe-area-inset-top)) 16px 10px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+  .name { flex:1 1 220px; min-width:0; }
+  .name b { font-size:18px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .name span { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); display:inline-block; }
+  .dot.ok { background:var(--accent); } .dot.bad { background:var(--danger); }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
+  .switch { display:flex; align-items:center; gap:8px; font-weight:600; font-size:14px; min-height:44px; }
+  .track { width:46px; height:28px; border-radius:99px; background:var(--line); position:relative; transition:background .2s; flex:none; }
+  .track::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:transform .2s; }
+  .switch[aria-checked="true"] .track { background:var(--accent); }
+  .switch[aria-checked="true"] .track::after { transform:translateX(18px); }
+  label.sel { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; }
+  select { min-height:40px; border-radius:10px; border:1px solid var(--line); background:var(--card); padding:0 8px; }
+
+  .closed-banner { background:var(--danger); color:#fff; text-align:center; padding:8px 16px; font-weight:600; }
+
+  /* ---------- summary ---------- */
+  .summary { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:8px; padding:12px 16px 0; }
+  @media (max-width: 560px) { .summary { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+  .sum { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
+  .sum b { display:block; font-size:clamp(18px, 4vw, 24px); }
+  .sum span { font-size:12px; color:var(--muted); }
+
+  /* ---------- tabs (phone) / columns (tablet) ---------- */
+  .tabs { display:flex; gap:6px; padding:12px 16px 0; overflow-x:auto; }
+  .tabs button { flex:1 0 auto; min-height:44px; padding:0 12px; border-radius:12px; background:var(--card); border:1px solid var(--line); font-weight:600; font-size:14px; }
+  .tabs button[aria-selected="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  .tabs .count { display:inline-block; min-width:22px; padding:0 6px; margin-left:4px; border-radius:99px; background:var(--surface); color:var(--ink); font-size:12px; }
+  .tabs button[data-col="new"] .count.hot { background:var(--warn); color:#1d2127; }
+
+  .board { display:block; padding:12px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .col { display:none; flex-direction:column; gap:12px; }
+  .col.active { display:flex; }
+  .col h2 { display:none; margin:0; font-size:15px; color:var(--muted); }
+  .empty { text-align:center; color:var(--muted); padding:28px 12px; border:1px dashed var(--line); border-radius:14px; }
+  @media (min-width: 900px) {
+    .tabs { display:none; }
+    .board { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; align-items:start; }
+    .col, .col.active { display:flex; }
+    .col h2 { display:block; }
+    .col[data-col="done"], .col[data-col="reviews"] { grid-column: 1 / -1; }
+    .col[data-col="done"] .list { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; }
+  }
+
+  /* ---------- tickets ---------- */
+  .ticket { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; box-shadow:var(--shadow); display:flex; flex-direction:column; gap:10px; }
+  .ticket.new { border:2px solid var(--warn); background:linear-gradient(var(--warn-soft), var(--card) 60px); }
+  .ticket.late .timer { color:var(--danger); }
+  .thead { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .thead b { font-size:17px; }
+  .items { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+  .items li { display:flex; gap:8px; font-size:16px; }
+  .items .q { font-weight:800; min-width:30px; }
+  .items .n { flex:1; }
+  .items .note { display:block; font-size:13px; color:var(--warn); }
+  .cnote { background:var(--warn-soft); border-radius:10px; padding:8px 10px; font-size:14px; }
+  .total { display:flex; justify-content:space-between; border-top:1px dashed var(--line); padding-top:8px; font-weight:700; }
+  .bar { height:6px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--warn); transform-origin:left; }
+  .prep { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:6px; }
+  .prep button { min-height:52px; border-radius:12px; background:var(--accent); color:var(--accent-ink); font-weight:700; line-height:1.1; font-size:15px; }
+  .prep button small { display:block; font-weight:500; font-size:11px; opacity:.9; }
+  .btn { min-height:48px; border-radius:12px; font-weight:700; padding:0 14px; display:inline-flex; align-items:center; justify-content:center; }
+  .btn-primary { background:var(--accent); color:var(--accent-ink); }
+  .btn-ghost { background:var(--surface); }
+  .btn-danger { color:var(--danger); border:1.5px solid var(--danger); }
+  .btn-block { width:100%; }
+  .reasons { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .reasons button { min-height:44px; border-radius:10px; border:1.5px solid var(--danger); color:var(--danger); font-weight:600; font-size:14px; }
+  .timer { font-size:28px; font-weight:800; line-height:1; }
+  .rider { display:flex; gap:8px; align-items:center; font-size:14px; padding:8px 10px; border-radius:10px; background:var(--surface); }
+  .rider .ico { width:26px; height:26px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--info); color:#fff; font-size:12px; font-weight:800; }
+  .status { font-size:13px; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--surface); }
+  .status.ok { color:var(--accent); } .status.bad { color:var(--danger); }
+  .done-ticket { padding:10px 12px; gap:4px; }
+
+  .starline { color:#f5a623; letter-spacing:1px; }
+  .rv-top { display:grid; grid-template-columns:auto 1fr; gap:16px; align-items:start; }
+  .bars { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+  .bars div { display:grid; grid-template-columns:28px 1fr 28px; gap:8px; align-items:center; }
+  .bars i { display:block; height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .bars i b { display:block; height:100%; background:#f5a623; }
+  .tagchips { display:flex; flex-wrap:wrap; gap:6px; }
+  .tagchips span { font-size:13px; padding:3px 10px; border-radius:99px; background:var(--surface); }
+  .tagchips span.neg { background:var(--warn-soft); }
+  #toast { position:fixed; left:16px; right:16px; top:calc(70px + env(safe-area-inset-top)); z-index:30; display:flex; justify-content:center; pointer-events:none; }
+  #toast div { background:var(--ink); color:var(--bg); padding:12px 16px; border-radius:12px; font-size:15px; max-width:480px; }
+  @media (prefers-reduced-motion: no-preference) { .ticket.new { animation:pulse 1.6s ease-in-out infinite; } }
+  @keyframes pulse { 50% { box-shadow:0 0 0 4px rgba(217,119,6,.25); } }
+</style>
+<script src="/shared/auth.js"></script>
+</head>
+<body>
+
+<section id="login">
+  <div><h1>แอปร้านอาหาร</h1><p class="muted" style="margin:4px 0 0">กำลังตรวจสอบบัญชี…</p></div>
+</section>
+
+<section id="app" class="hidden">
+  <header>
+    <div class="name"><b id="hdrName">—</b><span><i class="dot" id="connDot"></i><span id="connText">กำลังเชื่อมต่อ…</span></span></div>
+    <div class="controls">
+      <button class="switch" id="openSwitch" role="switch" aria-checked="true"><span class="track"></span><span id="openText">เปิดร้าน</span></button>
+      <button class="switch" id="autoSwitch" role="switch" aria-checked="false"><span class="track"></span>รับออเดอร์อัตโนมัติ</button>
+      <button class="btn btn-ghost" id="logout" style="min-height:40px; font-size:14px">ออกจากระบบ</button>
+      <label class="sel">เวลาทำปกติ
+        <select id="defPrep"><option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select> นาที</label>
+    </div>
+  </header>
+  <div class="closed-banner hidden" id="closedBanner">ร้านปิดชั่วคราว · ลูกค้าจะสั่งร้านนี้ไม่ได้จนกว่าจะเปิดร้าน</div>
+
+  <div class="summary">
+    <div class="sum"><b class="num" id="sOrders">0</b><span>ออเดอร์วันนี้</span></div>
+    <div class="sum"><b class="num" id="sSales">฿0</b><span>ยอดขาย</span></div>
+    <div class="sum"><b class="num" id="sPrep">—</b><span>เวลาทำเฉลี่ย</span></div>
+    <div class="sum"><b class="num" id="sCancel">0</b><span>ยกเลิก/ปฏิเสธ</span></div>
+    <div class="sum"><b class="num" id="sRating">—</b><span id="sRatingLabel">คะแนนร้าน</span></div>
+  </div>
+
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-col="new" aria-selected="true">ใหม่<span class="count" id="cNew">0</span></button>
+    <button role="tab" data-col="cooking" aria-selected="false">กำลังทำ<span class="count" id="cCooking">0</span></button>
+    <button role="tab" data-col="ready" aria-selected="false">รอไรเดอร์<span class="count" id="cReady">0</span></button>
+    <button role="tab" data-col="done" aria-selected="false">เสร็จแล้ว</button>
+    <button role="tab" data-col="reviews" aria-selected="false">รีวิว</button>
+  </div>
+
+  <div class="board" id="board">
+    <section class="col active" data-col="new"><h2>ออเดอร์ใหม่</h2><div class="list" id="colNew"></div></section>
+    <section class="col" data-col="cooking"><h2>กำลังทำ</h2><div class="list" id="colCooking"></div></section>
+    <section class="col" data-col="ready"><h2>อาหารพร้อม · รอไรเดอร์</h2><div class="list" id="colReady"></div></section>
+    <section class="col" data-col="done"><h2>เสร็จแล้ววันนี้</h2><div class="list" id="colDone"></div></section>
+    <section class="col" data-col="reviews"><h2>รีวิวจากลูกค้า</h2><div class="list" id="colReviews"></div></section>
+  </div>
+</section>
+
+<div id="toast" class="hidden" aria-live="polite"><div id="toastText"></div></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let toastTimer;
+function toast(msg, ms = 3000) { $('toastText').textContent = msg; $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms); }
+const mmss = (ms) => { const s = Math.max(0, Math.round(Math.abs(ms) / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+const hhmm = (t) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+
+const REJECT_REASONS = [['sold_out', 'ของหมด'], ['too_busy', 'ร้านยุ่งมาก'], ['closing', 'ใกล้ปิดร้าน'], ['other', 'เหตุผลอื่น']];
+const CANCEL_TH = { sold_out: 'ร้านแจ้งของหมด', too_busy: 'ร้านยุ่งมาก', closing: 'ร้านใกล้ปิด', other: 'ร้านยกเลิก',
+  restaurant_timeout: 'ร้านไม่ได้กดรับทันเวลา', restaurant_rejected: 'ร้านปฏิเสธ' };
+const PREP_CHOICES = [5, 10, 15, 20, 30];
+
+const S = { id: null, restaurant: null, merchant: null, rating: null, reviews: [], orders: new Map(), riderEta: new Map(),
+  ws: null, connected: false, retry: 0, offset: 0, tab: 'new', rejecting: null, audio: null, lastRing: 0 };
+const now = () => Date.now() + S.offset; // server clock
+
+// ---------------- login ----------------
+// ---------------- account ----------------
+// The restaurant comes from the signed-in account; a kitchen cannot pick another shop.
+(async () => {
+  const r = (await AuthUI.me('merchant')) || (await AuthUI.require('merchant', {
+    subtitle: 'บัญชีร้านค้าสร้างโดยทีมงาน ติดต่อทีมงานเพื่อเปิดร้านบนแพลตฟอร์ม',
+    demo: 'ทดลองใช้ (ข้าวมันไก่ประตูน้ำ): เบอร์ <code>0210000001</code> รหัส <code>shop1234</code><br>ร้านอื่น: <code>0210000002</code> ถึง <code>0210000006</code> รหัสเดียวกัน' }));
+  S.account = r.user;
+  S.id = r.restaurant.id;
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  connect();
+})();
+$('logout').addEventListener('click', async () => {
+  if (!confirm('ออกจากระบบ? เครื่องนี้จะไม่ได้รับเสียงแจ้งเตือนออเดอร์ใหม่จนกว่าจะเข้าสู่ระบบอีกครั้ง')) return;
+  await AuthUI.logout('merchant'); location.reload();
+});
+
+// ---------------- connection ----------------
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=merchant`); // restaurant comes from the session
+  S.ws = ws;
+  ws.onopen = () => { S.connected = true; S.retry = 0; renderConn(); };
+  ws.onclose = (e) => {
+    S.connected = false; renderConn();
+    if (e.code === 4004 || e.code === 4401) { toast('กรุณาเข้าสู่ระบบอีกครั้ง'); setTimeout(() => location.reload(), 1200); return; }
+    setTimeout(connect, Math.min(10000, 1000 * 2 ** S.retry++));
+  };
+  ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMessage(m.type, m.data); };
+}
+const send = (msg) => { if (S.ws?.readyState === 1) { S.ws.send(JSON.stringify(msg)); return true; } toast('ยังไม่ได้เชื่อมต่อ ลองอีกครั้ง'); return false; };
+
+function onMessage(type, data) {
+  if (type === 'merchant:state') {
+    S.restaurant = data.restaurant; S.merchant = data.merchant; S.offset = data.serverNow - Date.now();
+    S.orders = new Map(data.orders.map((o) => [o.id, o]));
+    S.rating = data.rating; S.reviews = data.reviews || [];
+    $('hdrName').textContent = data.restaurant.name;
+    renderSettings(); render();
+  } else if (type === 'order:new') {
+    S.orders.set(data.id, data); render();
+    if (data.status === 'PENDING_RESTAURANT') { ring(true); toast(`ออเดอร์ใหม่ #${data.id} · ${data.items.reduce((n, i) => n + i.qty, 0)} รายการ`); }
+    else toast(`รับออเดอร์ #${data.id} อัตโนมัติ · ${data.prepMin ?? S.merchant?.defaultPrepMin} นาที`);
+  } else if (type === 'order:update') {
+    const prev = S.orders.get(data.id);
+    S.orders.set(data.id, data);
+    if (prev && prev.status !== data.status) {
+      if (data.status === 'CANCELLED' && data.cancelReason === 'restaurant_timeout') toast(`ออเดอร์ #${data.id} ถูกยกเลิก เพราะไม่ได้กดรับทันเวลา`, 5000);
+      if (data.status === 'PICKED_UP') toast(`ไรเดอร์ ${data.riderId} รับออเดอร์ #${data.id} แล้ว`);
+      if (data.status === 'NO_RIDER') toast(`ออเดอร์ #${data.id} หาไรเดอร์ไม่ได้`, 5000);
+    }
+    render();
+  } else if (type === 'rating:new') {
+    S.rating = data.summary; if (data.review) S.reviews = [data.review, ...S.reviews].slice(0, 50);
+    toast(`รีวิวใหม่ ${'★'.repeat(data.review?.stars ?? 0)}${data.review?.comment ? ' · “' + data.review.comment.slice(0, 40) + '”' : ''}`, 4500);
+    render();
+  } else if (type === 'rider:eta') {
+    S.riderEta.set(data.orderId, data); render();
+  } else if (type === 'merchant:update') {
+    S.merchant = data; renderSettings();
+  } else if (type === 'error') {
+    toast('ทำรายการไม่สำเร็จ ออเดอร์อาจถูกยกเลิกหรือเปลี่ยนสถานะไปแล้ว');
+    send({ type: 'sync' });
+  }
+}
+
+// ---------------- settings ----------------
+function renderSettings() {
+  const m = S.merchant; if (!m) return;
+  $('openSwitch').setAttribute('aria-checked', String(m.open));
+  $('openText').textContent = m.open ? 'เปิดร้าน' : 'ปิดร้านชั่วคราว';
+  $('autoSwitch').setAttribute('aria-checked', String(m.autoAccept));
+  $('defPrep').value = String(m.defaultPrepMin);
+  $('closedBanner').classList.toggle('hidden', m.open);
+}
+$('openSwitch').addEventListener('click', () => {
+  const open = !S.merchant.open;
+  if (!open && !confirm('ปิดร้านชั่วคราว? ลูกค้าจะสั่งร้านนี้ไม่ได้ ออเดอร์ที่รับไว้แล้วยังทำต่อตามปกติ')) return;
+  send({ type: 'settings', open });
+});
+$('autoSwitch').addEventListener('click', () => send({ type: 'settings', autoAccept: !S.merchant.autoAccept }));
+$('defPrep').addEventListener('change', (e) => send({ type: 'settings', defaultPrepMin: Number(e.target.value) }));
+
+// ---------------- actions ----------------
+$('board').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.dataset.id; unlockAudio();
+  if (b.dataset.act === 'accept') { if (send({ type: 'accept', orderId: id, prepMin: Number(b.dataset.prep) })) { S.rejecting = null; toast(`รับออเดอร์ #${id} · ทำ ${b.dataset.prep} นาที`); } }
+  else if (b.dataset.act === 'reject-open') { S.rejecting = S.rejecting === id ? null : id; render(); }
+  else if (b.dataset.act === 'reject') { if (send({ type: 'reject', orderId: id, reason: b.dataset.reason })) S.rejecting = null; }
+  else if (b.dataset.act === 'ready') send({ type: 'ready', orderId: id });
+  else if (b.dataset.act === 'cancel') { if (confirm(`ยกเลิกออเดอร์ #${id}? ลูกค้าจะได้รับแจ้งว่าของหมด`)) send({ type: 'reject', orderId: id, reason: 'sold_out' }); }
+});
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-col]'); if (!b) return;
+  S.tab = b.dataset.col;
+  for (const t of document.querySelectorAll('#tabs [data-col]')) t.setAttribute('aria-selected', String(t === b));
+  for (const c of document.querySelectorAll('.col')) c.classList.toggle('active', c.dataset.col === S.tab);
+});
+
+// ---------------- rendering ----------------
+const FINAL = ['DELIVERED', 'CANCELLED', 'NO_RIDER'];
+function column(o) {
+  if (o.status === 'PENDING_RESTAURANT') return 'new';
+  if (FINAL.includes(o.status) || o.status === 'PICKED_UP') return 'done';
+  return o.foodReady ? 'ready' : 'cooking';
+}
+function itemsHtml(o) {
+  return `<ul class="items">${o.items.map((i) => `<li><span class="q">${i.qty}×</span><span class="n">${esc(i.name)}${i.note ? `<span class="note">${esc(i.note)}</span>` : ''}</span><span class="num">฿${i.price * i.qty}</span></li>`).join('')}</ul>
+    ${o.note ? `<div class="cnote"><b>หมายเหตุลูกค้า:</b> ${esc(o.note)}</div>` : ''}
+    <div class="total"><span>รวม ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ</span><span class="num">฿${o.subtotal}</span></div>
+    ${o.payment ? `<div class="muted" style="font-size:13px">${o.payment.method === 'promptpay' ? 'ลูกค้าชำระแล้วผ่านพร้อมเพย์' : 'เงินสด · ไรเดอร์เก็บจากลูกค้า'}</div>` : ''}`;
+}
+function riderHtml(o) {
+  const eta = S.riderEta.get(o.id)?.etaToPickupMin ?? o.etaToPickupMin;
+  let text;
+  if (o.status === 'SEARCHING') text = o.dispatchAt && o.dispatchAt - now() > 1000
+    ? `จะเรียกไรเดอร์ในอีก <span class="num" data-until="${o.dispatchAt}">${mmss(o.dispatchAt - now())}</span> ให้มาถึงพอดีตอนอาหารเสร็จ` : 'กำลังหาไรเดอร์…';
+  else if (o.status === 'OFFERED') text = 'กำลังเสนองานให้ไรเดอร์…';
+  else if (o.status === 'ASSIGNED') text = eta != null && eta < 0.5 ? `ไรเดอร์ <b>${esc(o.riderId)}</b> ถึงร้านแล้ว` : `ไรเดอร์ <b>${esc(o.riderId)}</b> กำลังมา${eta != null ? ` · ถึงใน ~${Math.max(1, Math.round(eta))} นาที` : ''}`;
+  else return '';
+  return `<div class="rider"><span class="ico" aria-hidden="true">R</span><span>${text}</span></div>`;
+}
+function ticket(o) {
+  const col = column(o);
+  const head = `<div class="thead"><b>#${esc(o.id)}</b><span class="muted" style="font-size:13px">${hhmm(o.createdAt)}</span></div>`;
+  if (col === 'new') {
+    const total = Math.max(1, o.acceptBy - o.createdAt), left = o.acceptBy - now();
+    const reasons = S.rejecting === o.id
+      ? `<div class="reasons">${REJECT_REASONS.map(([k, t]) => `<button data-act="reject" data-id="${esc(o.id)}" data-reason="${k}">${t}</button>`).join('')}</div>` : '';
+    return `<article class="ticket new">${head}
+      <div class="bar" aria-hidden="true"><i data-from="${o.createdAt}" data-to="${o.acceptBy}" style="transform:scaleX(${Math.max(0, left / total)})"></i></div>
+      <div class="muted" style="font-size:13px">กดรับภายใน <b class="num" data-until="${o.acceptBy}">${mmss(left)}</b> ไม่อย่างนั้นออเดอร์จะถูกยกเลิก</div>
+      ${itemsHtml(o)}
+      <div style="font-size:14px; font-weight:600">รับออเดอร์ · เลือกเวลาทำ</div>
+      <div class="prep">${PREP_CHOICES.map((m) => `<button data-act="accept" data-id="${esc(o.id)}" data-prep="${m}" ${m === S.merchant?.defaultPrepMin ? 'style="outline:3px solid var(--ink); outline-offset:-3px"' : ''}>${m}<small>นาที</small></button>`).join('')}</div>
+      <button class="btn btn-danger" data-act="reject-open" data-id="${esc(o.id)}">${S.rejecting === o.id ? 'ไม่ปฏิเสธแล้ว' : 'ปฏิเสธออเดอร์'}</button>${reasons}
+    </article>`;
+  }
+  if (col === 'cooking') {
+    const left = (o.readyAt ?? now()) - now(), late = left < 0;
+    return `<article class="ticket ${late ? 'late' : ''}">${head}
+      ${o.readyAt ? `<div class="row" style="display:flex; justify-content:space-between; align-items:flex-end; gap:8px">
+        <div><div class="muted" style="font-size:13px" data-late-label>${late ? 'เกินเวลาที่แจ้งไว้' : 'ต้องพร้อมในอีก'}</div><div class="timer num" data-ready="${o.readyAt}">${late ? '+' : ''}${mmss(left)}</div></div>
+        <span class="muted" style="font-size:13px">แจ้งไว้ ${o.prepMin} นาที</span></div>`
+      : '<div class="muted" style="font-size:14px">ออเดอร์นี้เข้ามาตอนร้านยังไม่ได้เปิดแอป จึงไม่มีเวลาทำที่แจ้งไว้ ไรเดอร์ถูกเรียกแล้ว กด “อาหารพร้อมแล้ว” เมื่อแพ็กเสร็จ</div>'}
+      ${riderHtml(o)}${itemsHtml(o)}
+      <button class="btn btn-primary btn-block" data-act="ready" data-id="${esc(o.id)}">อาหารพร้อมแล้ว</button>
+      <button class="btn btn-ghost" data-act="cancel" data-id="${esc(o.id)}" style="min-height:40px; font-size:14px">ยกเลิก (ของหมด)</button>
+    </article>`;
+  }
+  if (col === 'ready') {
+    return `<article class="ticket">${head}<span class="status ok">อาหารพร้อม · แพ็กรอไว้</span>${riderHtml(o)}${itemsHtml(o)}</article>`;
+  }
+  const label = o.status === 'PICKED_UP' ? ['ไรเดอร์รับแล้ว', 'ok'] : o.status === 'DELIVERED' ? ['ส่งถึงลูกค้าแล้ว', 'ok']
+    : o.status === 'NO_RIDER' ? ['หาไรเดอร์ไม่ได้', 'bad'] : [CANCEL_TH[o.cancelReason] ?? 'ยกเลิก', 'bad'];
+  return `<article class="ticket done-ticket">${head}
+    <div style="display:flex; justify-content:space-between; gap:8px"><span class="status ${label[1]}">${label[0]}</span><span class="num">฿${o.subtotal}</span></div>
+    <div class="muted" style="font-size:13px">${o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(', ')}${o.riderId ? ` · ไรเดอร์ ${esc(o.riderId)}` : ''}</div></article>`;
+}
+function render() {
+  if (!S.restaurant) return;
+  const all = [...S.orders.values()];
+  const by = { new: [], cooking: [], ready: [], done: [] };
+  for (const o of all) by[column(o)].push(o);
+  by.new.sort((a, b) => a.acceptBy - b.acceptBy);           // most urgent first
+  by.cooking.sort((a, b) => (a.readyAt ?? 0) - (b.readyAt ?? 0));
+  by.ready.sort((a, b) => (a.readyAt ?? 0) - (b.readyAt ?? 0));
+  by.done.sort((a, b) => b.createdAt - a.createdAt);
+  const empty = { new: 'ยังไม่มีออเดอร์ใหม่', cooking: 'ไม่มีออเดอร์ที่กำลังทำ', ready: 'ไม่มีอาหารที่รอไรเดอร์', done: 'ยังไม่มีออเดอร์ที่เสร็จวันนี้' };
+  const fill = (id, key) => { $(id).innerHTML = by[key].length ? by[key].map(ticket).join('') : `<div class="empty">${empty[key]}</div>`; };
+  fill('colNew', 'new'); fill('colCooking', 'cooking'); fill('colReady', 'ready'); fill('colDone', 'done');
+  $('cNew').textContent = by.new.length; $('cNew').classList.toggle('hot', by.new.length > 0);
+  $('cCooking').textContent = by.cooking.length; $('cReady').textContent = by.ready.length;
+  document.title = by.new.length ? `(${by.new.length}) ออเดอร์ใหม่ · ${S.restaurant.name}` : S.restaurant.name;
+
+  const today = new Date().toDateString();
+  const todays = all.filter((o) => new Date(o.createdAt).toDateString() === today);
+  const sold = todays.filter((o) => !['CANCELLED', 'NO_RIDER', 'PENDING_RESTAURANT'].includes(o.status));
+  const cancelled = todays.filter((o) => ['CANCELLED', 'NO_RIDER'].includes(o.status));
+  const preps = sold.map((o) => o.prepMin).filter(Boolean);
+  $('sOrders').textContent = sold.length;
+  $('sSales').textContent = `฿${sold.reduce((a, o) => a + o.subtotal, 0).toLocaleString('th-TH')}`;
+  $('sPrep').textContent = preps.length ? `${Math.round(preps.reduce((a, b) => a + b, 0) / preps.length)} นาที` : '—';
+  $('sCancel').textContent = cancelled.length;
+  $('sRating').textContent = S.rating?.count ? `★ ${S.rating.avg.toFixed(1)}` : '—';
+  $('sRatingLabel').textContent = S.rating?.count ? `คะแนนร้าน · ${S.rating.count} รีวิว` : 'คะแนนร้าน';
+  renderReviews();
+  if (by.new.length) ring(false);
+}
+function renderReviews() {
+  const rt = S.rating, el = $('colReviews');
+  if (!rt || !rt.count) { el.innerHTML = '<div class="empty">ยังไม่มีรีวิว ลูกค้าจะรีวิวได้หลังได้รับอาหาร</div>'; return; }
+  const max = Math.max(1, ...rt.histogram);
+  el.innerHTML = `<article class="ticket"><div class="rv-top">
+      <div style="text-align:center; min-width:90px"><div style="font-size:40px; font-weight:800; line-height:1">${rt.avg.toFixed(1)}</div>
+        <div class="starline">${'★'.repeat(Math.round(rt.avg))}<span class="muted">${'★'.repeat(5 - Math.round(rt.avg))}</span></div>
+        <div class="muted" style="font-size:13px">${rt.count} รีวิว${rt.isNew ? ' · ยังใหม่' : ''}</div></div>
+      <div class="bars" role="img" aria-label="จำนวนรีวิวแต่ละระดับดาว">${[5, 4, 3, 2, 1].map((n) =>
+        `<div><span>${n}★</span><i><b style="width:${rt.histogram[n - 1] / max * 100}%"></b></i><span class="muted num">${rt.histogram[n - 1]}</span></div>`).join('')}</div></div>
+    ${rt.topTags.length ? `<div><div class="muted" style="font-size:13px; margin-bottom:4px">ลูกค้าพูดถึงบ่อย</div><div class="tagchips">${rt.topTags.map((t) => `<span class="${t.positive ? '' : 'neg'}">${esc(t.label)} · ${t.count}</span>`).join('')}</div></div>` : ''}
+    </article>` + S.reviews.slice(0, 30).map((rv) => `<article class="ticket done-ticket">
+      <div style="display:flex; justify-content:space-between; gap:8px"><span class="starline">${'★'.repeat(rv.stars)}<span class="muted">${'★'.repeat(5 - rv.stars)}</span></span>
+      <span class="muted" style="font-size:13px">${new Date(rv.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
+      ${rv.tags.length ? `<div class="muted" style="font-size:13px">${rv.tags.map(esc).join(' · ')}</div>` : ''}${rv.comment ? `<div>${esc(rv.comment)}</div>` : ''}</article>`).join('');
+}
+function renderConn() {
+  $('connDot').className = 'dot ' + (S.connected ? 'ok' : 'bad');
+  $('connText').textContent = S.connected ? 'เชื่อมต่อแล้ว · พร้อมรับออเดอร์' : 'ขาดการเชื่อมต่อ กำลังเชื่อมใหม่…';
+}
+// Countdowns: update only the numbers every second; rebuilding the cards would swallow taps.
+function tick() {
+  const t = now();
+  for (const el of document.querySelectorAll('[data-until]')) el.textContent = mmss(Number(el.dataset.until) - t);
+  for (const el of document.querySelectorAll('i[data-to]')) {
+    const from = Number(el.dataset.from), to = Number(el.dataset.to);
+    el.style.transform = `scaleX(${Math.max(0, (to - t) / Math.max(1, to - from))})`;
+  }
+  for (const el of document.querySelectorAll('[data-ready]')) {
+    const left = Number(el.dataset.ready) - t, late = left < 0, card = el.closest('.ticket');
+    el.textContent = `${late ? '+' : ''}${mmss(left)}`;
+    card.classList.toggle('late', late);
+    card.querySelector('[data-late-label]').textContent = late ? 'เกินเวลาที่แจ้งไว้' : 'ต้องพร้อมในอีก';
+  }
+  if ([...S.orders.values()].some((o) => o.status === 'PENDING_RESTAURANT')) ring(false);
+}
+setInterval(tick, 1000);
+setInterval(render, 15000); // occasional full refresh (rider "arriving soon" wording, day rollover)
+
+// ---------------- alerts: keep ringing while orders wait, like a kitchen tablet ----------------
+function unlockAudio() { try { S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)(); S.audio.resume(); } catch {} }
+function ring(force) {
+  if (!force && Date.now() - S.lastRing < 5000) return;
+  S.lastRing = Date.now();
+  try { navigator.vibrate?.([250, 120, 250]); } catch {}
+  const a = S.audio; if (!a) return;
+  try {
+    [0, 0.18, 0.36, 0.7, 0.88, 1.06].forEach((t, i) => {
+      const o = a.createOscillator(), g = a.createGain();
+      o.frequency.value = i % 3 === 2 ? 1320 : 990;
+      g.gain.setValueAtTime(0.0001, a.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.35, a.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t + 0.15);
+      o.connect(g).connect(a.destination); o.start(a.currentTime + t); o.stop(a.currentTime + t + 0.16);
+    });
+  } catch {}
+}
+document.addEventListener('pointerdown', unlockAudio, { once: true }); // the login tap counts as the gesture browsers need for sound
+if ('wakeLock' in navigator) document.addEventListener('click', async () => { try { await navigator.wakeLock.request('screen'); } catch {} }, { once: true });
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/merchant/sw.js', { scope: '/merchant/' }).catch(() => {});
+</script>
+</body>
+</html>

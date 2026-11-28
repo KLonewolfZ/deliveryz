@@ -1,0 +1,23 @@
+{
+  "name": "delivery-dispatch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototype rider dispatch and live tracking for a food delivery platform",
+  "scripts": {
+    "start": "node src/server.js",
+    "simulate": "node src/simulator.js",
+    "test": "node --test test/*.test.js",
+    "backup": "node src/backup.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "promptpay-qr": "^0.5.0"
+  }
+}

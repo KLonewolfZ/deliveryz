@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#00a651">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Rider</title>
+<link rel="manifest" href="/rider/manifest.webmanifest">
+<link rel="icon" href="/rider/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/rider/icon.svg">
+<style>
+  :root {
+    --bg:#ffffff; --surface:#f4f6f8; --card:#ffffff; --ink:#1d2127; --muted:#5f6b76; --line:#e3e7eb;
+    --accent:#00a651; --accent-ink:#ffffff; --warn:#d97706; --danger:#c62828; --route:#2563eb;
+    --shadow:0 2px 10px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1215; --surface:#171b20; --card:#1d2228; --ink:#e8ebee; --muted:#9aa4ae; --line:#2b323a;
+            --route:#5b8def; --shadow:0 2px 10px rgba(0,0,0,.4); }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; }
+  body { font:16px/1.45 system-ui, -apple-system, "Noto Sans Thai", sans-serif; background:var(--bg); color:var(--ink);
+         display:flex; flex-direction:column; overscroll-behavior:none; }
+  button { font:inherit; color:inherit; border:0; background:none; cursor:pointer; }
+  .hidden { display:none !important; }
+  .muted { color:var(--muted); }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* ---------- login ---------- */
+  #login { flex:1; display:flex; flex-direction:column; justify-content:center; gap:16px;
+           padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); max-width:440px; margin:0 auto; width:100%; }
+  #login h1 { font-size:28px; margin:0; } #login p { margin:0; }
+  .field { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--muted); }
+  input[type=text] { font:inherit; font-size:18px; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); min-height:48px; }
+  .check { display:flex; gap:12px; align-items:flex-start; font-size:15px; padding:12px; border-radius:12px; background:var(--surface); }
+  .check input { width:22px; height:22px; margin:2px 0 0; accent-color:var(--accent); flex:none; }
+  .btn { min-height:52px; border-radius:14px; font-weight:700; font-size:17px; padding:0 18px; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  .btn-primary { background:var(--accent); color:var(--accent-ink); }
+  .btn-ghost { background:var(--surface); color:var(--ink); }
+  .btn-danger { background:transparent; color:var(--danger); border:2px solid var(--danger); }
+  .btn:disabled { opacity:.45; }
+  .btn-block { width:100%; }
+
+  /* ---------- app shell ---------- */
+  #app { flex:1; display:flex; flex-direction:column; min-height:0; }
+  header { padding:calc(10px + env(safe-area-inset-top)) 16px 10px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); background:var(--bg); }
+  .who { flex:1; min-width:0; }
+  .who b { display:block; font-size:16px; }
+  .who span { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); display:inline-block; }
+  .dot.ok { background:var(--accent); } .dot.bad { background:var(--danger); }
+  .switch { display:flex; align-items:center; gap:10px; font-weight:700; font-size:14px; min-height:44px; padding:0 4px; }
+  .track { width:52px; height:30px; border-radius:99px; background:var(--line); position:relative; transition:background .2s; }
+  .track::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:transform .2s; }
+  .switch[aria-checked="true"] .track { background:var(--accent); }
+  .switch[aria-checked="true"] .track::after { transform:translateX(22px); }
+
+  .chips { display:flex; gap:8px; flex-wrap:wrap; padding:8px 16px 0; }
+  .chip { font-size:13px; padding:4px 10px; border-radius:99px; background:var(--surface); color:var(--muted); }
+  .chip.hot { background:var(--warn); color:#1d2127; font-weight:600; }
+
+  main { flex:1; overflow:auto; padding:12px 16px calc(84px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; }
+  body.has-job canvas#map { aspect-ratio: 16 / 9; max-height:26vh; }
+  canvas#map { width:100%; aspect-ratio: 4 / 3; max-height:42vh; border-radius:16px; background:var(--surface); display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; box-shadow:var(--shadow); }
+  .card h2 { margin:0 0 4px; font-size:18px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > .grow { flex:1; min-width:0; }
+  .big { font-size:32px; font-weight:800; line-height:1.1; }
+
+  .waiting { text-align:center; padding:22px 14px; overflow:hidden; }
+  .radar { width:56px; height:56px; margin:18px auto 30px; border-radius:50%; background:var(--accent); opacity:.85; position:relative; }
+  .radar::before, .radar::after { content:""; position:absolute; inset:0; border-radius:50%; border:2px solid var(--accent); animation:ping 2s infinite; }
+  .radar::after { animation-delay:1s; }
+  @keyframes ping { from { transform:scale(1); opacity:.8; } to { transform:scale(1.8); opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .radar::before, .radar::after { animation:none; } }
+
+  /* job steps */
+  .steps { list-style:none; margin:10px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+  .step { border:1px solid var(--line); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .step.current { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  .step.done { opacity:.6; }
+  .badge { width:30px; height:30px; flex:none; border-radius:50%; display:grid; place-items:center; font-weight:800; font-size:14px; background:var(--surface); }
+  .step.current .badge { background:var(--accent); color:var(--accent-ink); }
+  .step.done .badge { background:var(--line); }
+  .actions { display:grid; grid-template-columns: auto 1fr; gap:8px; }
+
+  /* offer sheet */
+  #offer { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; z-index:20; }
+  #offer .sheet { width:100%; max-width:560px; margin:0 auto; background:var(--card); border-radius:22px 22px 0 0;
+                  padding:18px 18px calc(18px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; animation:up .25s ease-out; }
+  @keyframes up { from { transform:translateY(40px); opacity:0; } }
+  .timer { height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .timer i { display:block; height:100%; background:var(--accent); transform-origin:left; }
+  .pay { font-size:40px; font-weight:800; line-height:1; }
+  .surge { font-size:14px; font-weight:700; padding:3px 10px; border-radius:99px; background:var(--warn); color:#1d2127; }
+  .drops { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; font-size:15px; }
+  .drops li { display:flex; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:10px; background:var(--surface); }
+  .two { display:grid; grid-template-columns: 1fr 2fr; gap:10px; }
+
+  /* earnings */
+  .stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .stat { background:var(--surface); border-radius:12px; padding:10px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { font-size:12px; color:var(--muted); }
+  .list { list-style:none; margin:0; padding:0; }
+  .list li { display:flex; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); }
+
+  .collect { margin-top:4px; display:inline-block; font-size:15px; padding:4px 10px; border-radius:10px; background:var(--warn); color:#1d2127; font-weight:600; }
+  /* rating */
+  .starline { color:#f5a623; letter-spacing:1px; }
+  .bars { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+  .bars div { display:grid; grid-template-columns:28px 1fr 28px; gap:8px; align-items:center; }
+  .bars i { display:block; height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .bars i b { display:block; height:100%; background:#f5a623; }
+  .tagchips { display:flex; flex-wrap:wrap; gap:6px; }
+  .tagchips span { font-size:12px; padding:3px 9px; border-radius:99px; background:var(--surface); }
+  .fb { padding:10px 0; border-bottom:1px solid var(--line); font-size:15px; }
+  .fb:last-child { border-bottom:0; }
+  .excused { font-size:12px; font-weight:700; padding:1px 8px; border-radius:99px; background:var(--surface); color:var(--muted); }
+
+  /* tabs */
+  nav { position:fixed; left:0; right:0; bottom:0; display:grid; grid-template-columns:1fr 1fr; background:var(--bg); border-top:1px solid var(--line);
+        padding-bottom:env(safe-area-inset-bottom); z-index:10; }
+  nav button { min-height:60px; font-size:14px; font-weight:600; color:var(--muted); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+  nav button[aria-selected="true"] { color:var(--accent); }
+  nav svg { width:24px; height:24px; }
+
+  #toast { position:fixed; left:16px; right:16px; top:calc(64px + env(safe-area-inset-top)); z-index:30; display:flex; justify-content:center; pointer-events:none; }
+  #toast div { background:var(--ink); color:var(--bg); padding:12px 16px; border-radius:12px; font-size:15px; max-width:480px; box-shadow:var(--shadow); }
+</style>
+<script src="/shared/auth.js"></script>
+</head>
+<body>
+
+<!-- ============ login ============ -->
+<section id="login" class="hidden">
+  <div>
+    <h1 id="hello">สวัสดี</h1>
+    <p class="muted" id="whoami"></p>
+  </div>
+  <label class="check">
+    <input type="checkbox" id="demo">
+    <span><b>โหมดจำลอง GPS</b><br><span class="muted" style="font-size:14px">ใช้ตำแหน่งจำลองแถวสยามและขับไปเองอัตโนมัติ สำหรับทดสอบบนคอมพิวเตอร์ ถ้าปิด แอปจะใช้ GPS จริงของมือถือ</span></span>
+  </label>
+  <button class="btn btn-primary btn-block" id="start">เริ่มงาน</button>
+  <p class="muted" id="loginHint" style="font-size:13px"></p>
+  <button class="btn btn-ghost btn-block" id="switchAcct" style="min-height:44px; font-size:15px">เปลี่ยนบัญชี</button>
+</section>
+
+<!-- ============ app ============ -->
+<section id="app" class="hidden">
+  <header>
+    <div class="who">
+      <b id="hdrName">—</b>
+      <span><i class="dot" id="connDot"></i><span id="connText">กำลังเชื่อมต่อ…</span></span>
+    </div>
+    <button class="switch" id="onlineSwitch" role="switch" aria-checked="false" aria-label="สถานะรับงาน">
+      <span id="onlineText">ออฟไลน์</span><span class="track"></span>
+    </button>
+  </header>
+  <div class="chips" id="chips"></div>
+
+  <main id="tab-work">
+    <canvas id="map" role="img" aria-label="แผนที่ตำแหน่งของคุณ ร้าน และจุดส่ง"></canvas>
+    <div id="workPanel"></div>
+  </main>
+
+  <main id="tab-money" class="hidden">
+    <div class="card">
+      <div class="muted" style="font-size:14px">รายได้วันนี้</div>
+      <div class="big num" id="todayPay">฿0</div>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><b class="num" id="statJobs">0</b><span>รอบ</span></div>
+        <div class="stat"><b class="num" id="statOrders">0</b><span>ออเดอร์</span></div>
+        <div class="stat"><b class="num" id="statAccept">—</b><span>อัตรารับงาน</span></div>
+      </div>
+    </div>
+    <div class="card" id="ratingCard"></div>
+    <div class="card">
+      <h2>รอบที่ส่งแล้ว</h2>
+      <ul class="list" id="history"><li class="muted">ยังไม่มีงานที่ส่งเสร็จ</li></ul>
+    </div>
+    <button class="btn btn-ghost btn-block" id="logout">ออกจากระบบ</button>
+  </main>
+
+  <nav role="tablist">
+    <button role="tab" aria-selected="true" data-tab="work">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M9 17h6l-3-7h4l2 4M6 17l3-7h3"/></svg>
+      งาน
+    </button>
+    <button role="tab" aria-selected="false" data-tab="money">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/></svg>
+      รายได้
+    </button>
+  </nav>
+</section>
+
+<!-- ============ offer sheet ============ -->
+<div id="offer" class="hidden" role="dialog" aria-modal="true" aria-labelledby="offerTitle">
+  <div class="sheet">
+    <div class="timer"><i id="offerBar"></i></div>
+    <div class="row">
+      <div class="grow">
+        <div class="muted" style="font-size:14px">งานใหม่ · ตอบภายใน <span class="num" id="offerSecs">10</span> วินาที</div>
+        <h2 id="offerTitle" style="margin:2px 0 0; font-size:20px">—</h2>
+      </div>
+      <span class="surge hidden" id="offerSurge"></span>
+    </div>
+    <div class="row">
+      <div class="grow">
+        <div class="pay num" id="offerPay">฿0</div>
+        <div class="muted" id="offerSub" style="font-size:14px"></div>
+      </div>
+    </div>
+    <ul class="drops" id="offerDrops"></ul>
+    <div class="two">
+      <button class="btn btn-danger" id="decline">ปฏิเสธ</button>
+      <button class="btn btn-primary" id="accept">รับงาน</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden" aria-live="polite"><div id="toastText"></div></div>
+
+<script>
+'use strict';
+// ====================== helpers ======================
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toRad = (d) => d * Math.PI / 180;
+function km(a, b) {
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+const fmtKm = (d) => d < 1 ? `${Math.round(d * 1000)} ม.` : `${d.toFixed(1)} กม.`;
+const minsTo = (d) => Math.max(1, Math.round(d * 1.35 / 22 * 60)); // same road factor / speed as the server
+function stepToward(from, to, stepKm) {
+  const d = km(from, to);
+  if (d <= stepKm || d === 0) return { lat: to.lat, lng: to.lng };
+  const t = stepKm / d;
+  return { lat: from.lat + (to.lat - from.lat) * t, lng: from.lng + (to.lng - from.lng) * t };
+}
+let toastTimer;
+function toast(msg, ms = 3000) {
+  $('toastText').textContent = msg; $('toast').classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms);
+}
+function navUrl(p) { return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`; }
+
+// ====================== state ======================
+const S = {
+  riderId: null, demo: true, online: false, ws: null, connected: false, retry: 0,
+  pos: null, offer: null, offerDeadline: 0, offerTotal: 1, job: null, rider: null, pricing: null,
+  geoWatch: null, wakeLock: null, lastSent: 0, audio: null,
+};
+// Demo mode drives 8x faster than real life so a trip takes ~1 minute (?speed=kmh to override).
+const DEMO_SPEED_KMH = Number(new URLSearchParams(location.search).get('speed')) || 25 * 8;
+const GEOFENCE_KM = 0.2; // ask for confirmation if the rider taps "picked up / delivered" farther than this
+
+// ====================== login ======================
+$('demo').checked = store.get('demo', !('geolocation' in navigator) || !window.isSecureContext);
+if (!window.isSecureContext) $('loginHint').textContent = 'หน้านี้ไม่ได้เปิดผ่าน HTTPS มือถือจะไม่ให้ใช้ GPS จริง ใช้โหมดจำลองไปก่อน หรือเปิดผ่าน HTTPS';
+
+$('start').addEventListener('click', () => {
+  if (!S.account) return;
+  const id = S.account.riderCode; // assigned by the server, not typed by the rider
+  S.riderId = id; S.demo = $('demo').checked;
+  store.set('demo', S.demo); store.set('started', true);
+  unlockAudio();
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('hdrName').textContent = `${S.account.name} · ${id}${S.demo ? ' · จำลอง' : ''}`;
+  startLocation(); connect(); loadPricing(); resizeMap(); render();
+});
+$('logout').addEventListener('click', () => {
+  if (S.job) { toast('ส่งงานที่ค้างให้เสร็จก่อนออกจากระบบ'); return; }
+  setOnline(false); try { S.ws?.close(); } catch {}
+  store.del('started'); AuthUI.logout('rider').then(() => location.reload());
+});
+$('switchAcct').addEventListener('click', () => { store.del('started'); AuthUI.logout('rider').then(() => location.reload()); });
+
+// ====================== location ======================
+function startLocation() {
+  if (S.demo) {
+    S.pos = store.get('demoPos', null) || { lat: 13.7466 + (Math.random() - .5) * .01, lng: 100.5347 + (Math.random() - .5) * .01 };
+    setInterval(demoDrive, 1000);
+    return;
+  }
+  if (!('geolocation' in navigator)) { toast('เครื่องนี้ไม่มี GPS ใช้โหมดจำลองแทน'); S.demo = true; return startLocation(); }
+  S.geoWatch = navigator.geolocation.watchPosition(
+    (p) => { S.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; tickSend(); },
+    (e) => toast(e.code === 1 ? 'กรุณาอนุญาตให้แอปใช้ตำแหน่ง (GPS)' : 'หาตำแหน่ง GPS ไม่ได้ กำลังลองใหม่'),
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+}
+/** The place the rider should be heading to right now. */
+function currentTarget() {
+  if (!S.job) return null;
+  const open = S.job.orders.filter((o) => !['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status));
+  if (open.some((o) => o.status === 'ASSIGNED')) return { kind: 'pickup', point: S.job.pickup };
+  return open.length ? { kind: 'drop', point: open[0].dropoff, order: open[0] } : null;
+}
+function demoDrive() {
+  const t = currentTarget();
+  if (S.online && t) S.pos = stepToward(S.pos, t.point, DEMO_SPEED_KMH / 3600);
+  store.set('demoPos', S.pos);
+  tickSend(); drawMap(); if (S.job) renderWork();
+}
+function tickSend() {
+  const now = Date.now();
+  if (!S.online || !S.connected || !S.pos) return;
+  if (now - S.lastSent < (S.demo ? 900 : 3000)) return; // real GPS: every 3 s is plenty and saves battery
+  S.lastSent = now;
+  send({ type: 'location', lat: S.pos.lat, lng: S.pos.lng });
+}
+
+// ====================== connection ======================
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=rider`); // identity comes from the session cookie
+  S.ws = ws;
+  ws.onopen = () => { S.connected = true; S.retry = 0; S.lastSent = 0; renderConn(); tickSend(); };
+  ws.onclose = (e) => {
+    S.connected = false; renderConn();
+    if (e.code === 4001) { toast('บัญชีนี้ถูกเปิดจากอีกเครื่อง'); return; }
+    if (e.code === 4401 || e.code === 4003) { toast(e.code === 4003 ? 'บัญชีถูกระงับ' : 'กรุณาเข้าสู่ระบบอีกครั้ง', 5000); setTimeout(() => location.reload(), 1500); return; }
+    const delay = Math.min(10000, 1000 * 2 ** S.retry++);
+    setTimeout(connect, delay); // phones lose signal constantly; keep trying
+  };
+  ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMessage(m.type, m.data); };
+}
+function send(msg) { if (S.ws?.readyState === 1) S.ws.send(JSON.stringify(msg)); }
+
+function onMessage(type, data) {
+  if (type === 'rider:state') {
+    const hadJob = S.job;
+    S.rider = data.rider; S.job = data.job;
+    if (data.offer && !S.offer) showOffer(data.offer);
+    if (!data.offer && S.offer && !(S.job && S.job.id === S.offer.job.id)) hideOffer();
+    if (hadJob && !S.job && S.rider?.completed?.[0]?.jobId === hadJob.id) {
+      toast(`ส่งครบแล้ว +฿${S.rider.completed[0].pay}`, 4000); vibrate([80, 60, 80]);
+    }
+    render();
+  } else if (type === 'rating:new') {
+    toast(data.excused ? `ได้รับ ${data.stars} ดาว แต่ไม่นับ เพราะร้านทำอาหารช้า` : `ลูกค้าให้คะแนน ${'★'.repeat(data.stars)}`, 4000);
+    vibrate(80);
+  } else if (type === 'pricing') {
+    S.pricing = data; renderChips();
+  } else if (type === 'offer') {
+    showOffer(data);
+  } else if (type === 'offer:closed') {
+    if (S.offer?.job.id === data.jobId) { hideOffer(); if (data.reason === 'timeout') toast('หมดเวลา งานถูกส่งให้ไรเดอร์คนอื่น'); }
+  } else if (type === 'order:update') {
+    if (S.job) {
+      const o = S.job.orders.find((x) => x.id === data.id);
+      if (o) {
+        const wasReady = o.foodReady;
+        Object.assign(o, { status: data.status, foodReady: data.foodReady, readyAt: data.readyAt });
+        if (data.status === 'CANCELLED') toast(data.cancelReason?.startsWith('restaurant') || ['sold_out', 'too_busy', 'closing', 'other'].includes(data.cancelReason) ? 'ร้านยกเลิก 1 ออเดอร์ในรอบนี้' : 'ลูกค้ายกเลิก 1 ออเดอร์ในรอบนี้');
+        else if (!wasReady && data.foodReady && data.status === 'ASSIGNED') { toast('ร้านแจ้งว่าอาหารพร้อมแล้ว'); vibrate(120); }
+        renderWork();
+      }
+    }
+  } else if (type === 'error') {
+    if (data.request === 'accept') { hideOffer(); toast('รับงานไม่ทัน งานนี้ไม่ว่างแล้ว'); }
+    else if (data.request === 'status') toast('อัปเดตสถานะไม่สำเร็จ ลองใหม่อีกครั้ง');
+  }
+}
+
+// ====================== online / offline ======================
+async function setOnline(on) {
+  if (!on && S.job) { toast('ปิดรับงานไม่ได้ระหว่างมีงานค้าง'); return; }
+  S.online = on;
+  if (on) { S.lastSent = 0; tickSend(); try { S.wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+  else { send({ type: 'offline' }); try { await S.wakeLock?.release(); } catch {} S.wakeLock = null; }
+  store.set('online', on);
+  render();
+}
+$('onlineSwitch').addEventListener('click', () => { unlockAudio(); setOnline(!S.online); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && S.online && !S.wakeLock) { try { S.wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+});
+
+// ====================== offer ======================
+function showOffer(o) {
+  if (S.offer && S.offer.job.id === o.job.id) return; // same offer arrives via rider:state and offer
+  S.offer = o; S.offerTotal = Math.max(1, o.timeoutMs ?? 10000); S.offerDeadline = Date.now() + S.offerTotal;
+  const j = o.job;
+  $('offerTitle').textContent = j.restaurant || 'ร้านอาหาร';
+  $('offerPay').textContent = `฿${j.riderPay}`;
+  const toShop = S.pos ? km(S.pos, j.pickup) : null;
+  $('offerSub').textContent = `${j.orders.length} ออเดอร์ · ไปร้าน ${toShop != null ? fmtKm(toShop) + ' (~' + minsTo(toShop) + ' นาที)' : '—'} · ทั้งรอบ ~${Math.round(j.plannedMin + (toShop ? minsTo(toShop) : 0))} นาที`;
+  if (j.surge > 1) { $('offerSurge').textContent = `ค่ารอบ ×${j.surge.toFixed(2)}`; $('offerSurge').classList.remove('hidden'); }
+  else $('offerSurge').classList.add('hidden');
+  let prev = j.pickup;
+  $('offerDrops').innerHTML = j.orders.map((d, i) => {
+    const seg = km(prev, d.dropoff); prev = d.dropoff;
+    return `<li><span>จุดส่ง ${i + 1} · ${fmtKm(seg)}</span><b class="num">฿${d.riderPay}</b></li>`;
+  }).join('');
+  $('offer').classList.remove('hidden');
+  vibrate([300, 120, 300, 120, 300]); beep();
+  tickOffer();
+}
+function tickOffer() {
+  if (!S.offer) return;
+  const left = Math.max(0, S.offerDeadline - Date.now());
+  $('offerSecs').textContent = Math.ceil(left / 1000);
+  $('offerBar').style.transform = `scaleX(${left / S.offerTotal})`;
+  if (left > 0) requestAnimationFrame(tickOffer);
+}
+function hideOffer() { S.offer = null; $('offer').classList.add('hidden'); }
+$('accept').addEventListener('click', () => { if (!S.offer) return; send({ type: 'accept', jobId: S.offer.job.id }); hideOffer(); toast('รับงานแล้ว ไปที่ร้านได้เลย'); });
+$('decline').addEventListener('click', () => { if (!S.offer) return; send({ type: 'decline', jobId: S.offer.job.id }); hideOffer(); });
+
+// ====================== job actions ======================
+function confirmNear(point, what) {
+  if (!S.pos) return true;
+  const d = km(S.pos, point);
+  return d <= GEOFENCE_KM || confirm(`คุณยังอยู่ห่าง${what} ${fmtKm(d)}\nยืนยันว่า${what === 'ร้าน' ? 'รับอาหารครบแล้ว' : 'ส่งถึงลูกค้าแล้ว'}?`);
+}
+function pickedUp() {
+  if (!S.job || !confirmNear(S.job.pickup, 'ร้าน')) return;
+  for (const o of S.job.orders) if (o.status === 'ASSIGNED') { send({ type: 'status', orderId: o.id, status: 'PICKED_UP' }); o.status = 'PICKED_UP'; }
+  renderWork(); drawMap();
+}
+function delivered(orderId) {
+  const o = S.job?.orders.find((x) => x.id === orderId);
+  if (!o || !confirmNear(o.dropoff, 'ลูกค้า')) return;
+  send({ type: 'status', orderId, status: 'DELIVERED' });
+  o.status = 'DELIVERED'; vibrate(60);
+  renderWork(); drawMap();
+}
+$('workPanel').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  if (b.dataset.act === 'pickup') pickedUp();
+  else if (b.dataset.act === 'deliver') delivered(b.dataset.id);
+  else if (b.dataset.act === 'online') setOnline(true);
+});
+
+// ====================== rendering ======================
+function render() { document.body.classList.toggle('has-job', !!S.job); resizeMap(); renderConn(); renderSwitch(); renderChips(); renderWork(); renderMoney(); drawMap(); }
+function renderConn() {
+  $('connDot').className = 'dot ' + (S.connected ? 'ok' : 'bad');
+  $('connText').textContent = S.connected ? (S.demo ? 'เชื่อมต่อแล้ว · GPS จำลอง' : `เชื่อมต่อแล้ว${S.pos?.acc ? ' · GPS ±' + Math.round(S.pos.acc) + ' ม.' : ''}`) : 'ขาดการเชื่อมต่อ กำลังเชื่อมใหม่…';
+}
+function renderSwitch() {
+  $('onlineSwitch').setAttribute('aria-checked', String(S.online));
+  $('onlineText').textContent = S.online ? 'ออนไลน์' : 'ออฟไลน์';
+}
+function renderChips() {
+  const p = S.pricing; const chips = [];
+  if (p) {
+    const hot = (x) => x.multiplier > 1;
+    chips.push(`<span class="chip ${hot(p.period) ? 'hot' : ''}">${esc(p.period.label)}${hot(p.period) ? ' ×' + p.period.multiplier : ''}</span>`);
+    chips.push(`<span class="chip ${hot(p.weather) ? 'hot' : ''}">${esc(p.weather.label)}${hot(p.weather) ? ' ×' + p.weather.multiplier : ''}</span>`);
+  }
+  $('chips').innerHTML = chips.join('');
+}
+function renderWork() {
+  const el = $('workPanel');
+  if (!S.job) {
+    el.innerHTML = S.online
+      ? `<div class="card waiting"><div class="radar" aria-hidden="true"></div><h2>กำลังหางานให้คุณ…</h2>
+         <div class="muted">เปิดแอปค้างไว้ ระบบจะแจ้งเตือนและสั่นเมื่อมีงานใหม่</div></div>`
+      : `<div class="card waiting"><h2>คุณออฟไลน์อยู่</h2><div class="muted" style="margin-bottom:12px">เปิดรับงานเพื่อเริ่มได้รับออเดอร์</div>
+         <button class="btn btn-primary btn-block" data-act="online">เปิดรับงาน</button></div>`;
+    return;
+  }
+  const j = S.job;
+  const open = j.orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
+  const needPickup = j.orders.some((o) => o.status === 'ASSIGNED');
+  const dist = (p) => S.pos ? fmtKm(km(S.pos, p)) : '—';
+  const pay = j.orders.filter((o) => o.status !== 'CANCELLED').reduce((a, o) => a + o.riderPay, 0);
+  const waitingFood = j.orders.filter((o) => o.status === 'ASSIGNED');
+  const food = !needPickup ? '' : waitingFood.every((o) => o.foodReady) ? '<span style="color:var(--accent); font-weight:700">อาหารพร้อมแล้ว</span>'
+    : waitingFood.some((o) => o.readyAt) ? `ร้านกำลังทำ · พร้อมใน ~${Math.max(1, Math.round((Math.max(...waitingFood.map((o) => o.readyAt || 0)) - Date.now()) / 60000))} นาที`
+    : '';
+  const steps = [];
+  steps.push(`<li class="step ${needPickup ? 'current' : 'done'}">
+      <div class="row"><span class="badge">${needPickup ? 'ร' : '✓'}</span>
+        <div class="grow"><b>รับอาหารที่ร้าน</b><div class="muted" style="font-size:14px">${esc(j.restaurant || 'ร้านอาหาร')} · ${j.orders.length} ถุง${needPickup ? ' · ห่าง ' + dist(j.pickup) : ''}</div>${food ? `<div style="font-size:14px">${food}</div>` : ''}</div></div>
+      ${needPickup ? `<div class="actions"><a class="btn btn-ghost" href="${navUrl(j.pickup)}" target="_blank" rel="noopener">นำทาง</a>
+        <button class="btn btn-primary" data-act="pickup">รับอาหารครบแล้ว</button></div>` : ''}
+    </li>`);
+  let stopNo = 0;
+  for (const o of j.orders) {
+    if (o.status === 'CANCELLED') continue;
+    stopNo++;
+    const isNext = !needPickup && open[0]?.id === o.id;
+    const done = o.status === 'DELIVERED';
+    steps.push(`<li class="step ${isNext ? 'current' : done ? 'done' : ''}">
+      <div class="row"><span class="badge">${done ? '✓' : stopNo}</span>
+        <div class="grow"><b>ส่งจุดที่ ${stopNo}</b> <span class="muted" style="font-size:13px">#${esc(o.id)}</span>
+          <div class="muted" style="font-size:14px">${done ? 'ส่งแล้ว' : 'ห่าง ' + dist(o.dropoff)} · ค่ารอบ ฿${o.riderPay}</div>
+          ${o.collect && !done ? `<div class="collect">เก็บเงินสดจากลูกค้า <b class="num">฿${o.collect}</b></div>` : !done ? '<div style="font-size:13px; color:var(--accent); font-weight:600">ลูกค้าชำระแล้ว ไม่ต้องเก็บเงิน</div>' : ''}</div></div>
+      ${isNext ? `<div class="actions"><a class="btn btn-ghost" href="${navUrl(o.dropoff)}" target="_blank" rel="noopener">นำทาง</a>
+        <button class="btn btn-primary" data-act="deliver" data-id="${esc(o.id)}">ส่งสำเร็จ</button></div>` : ''}
+    </li>`);
+  }
+  el.innerHTML = `<div class="card">
+      <div class="row"><div class="grow"><div class="muted" style="font-size:14px">งานปัจจุบัน · ${stopNo} จุดส่ง</div>
+        <h2>${esc(j.restaurant || 'ร้านอาหาร')}</h2></div><div class="big num" style="font-size:26px">฿${pay}</div></div>
+      <ol class="steps">${steps.join('')}</ol></div>`;
+}
+function renderRating() {
+  const r = S.rider, el = $('ratingCard'); if (!r || !el) return;
+  const rt = r.rating;
+  if (!rt || (!rt.count && !rt.excused)) { el.innerHTML = '<h2>คะแนนของคุณ</h2><div class="muted">ยังไม่มีคะแนน ลูกค้าจะให้คะแนนหลังได้รับอาหาร</div>'; return; }
+  const max = Math.max(1, ...rt.histogram);
+  el.innerHTML = `<h2>คะแนนของคุณ</h2>
+    <div class="row" style="align-items:flex-start; gap:16px">
+      <div style="text-align:center; min-width:80px"><div class="big num">${rt.avg != null ? rt.avg.toFixed(1) : '—'}</div>
+        <div class="starline">${'★'.repeat(Math.round(rt.avg ?? 0))}<span class="muted">${'★'.repeat(5 - Math.round(rt.avg ?? 0))}</span></div>
+        <div class="muted" style="font-size:13px">${rt.count} คะแนน${rt.isNew ? ' · ยังใหม่' : ''}</div></div>
+      <div class="bars grow" role="img" aria-label="จำนวนคะแนนแต่ละระดับดาว">${[5, 4, 3, 2, 1].map((n) =>
+        `<div><span>${n}★</span><i><b style="width:${rt.histogram[n - 1] / max * 100}%"></b></i><span class="muted num">${rt.histogram[n - 1]}</span></div>`).join('')}</div></div>
+    ${rt.excused ? `<div class="muted" style="font-size:13px; margin-top:8px">ไม่นับ ${rt.excused} คะแนนต่ำ เพราะร้านทำอาหารช้ากว่าที่แจ้ง ไม่ใช่ความผิดของคุณ</div>` : ''}
+    ${rt.topTags.length ? `<div class="tagchips" style="margin-top:10px">${rt.topTags.map((t) => `<span>${esc(t.label)} · ${t.count}</span>`).join('')}</div>` : ''}
+    <div class="muted" style="font-size:13px; margin-top:10px">${rt.isNew ? 'ระบบจะเริ่มใช้คะแนนจัดลำดับงานเมื่อครบ 5 คะแนน' : 'คะแนนเฉลี่ยจาก 100 งานล่าสุด คะแนนสูงช่วยให้ได้งานก่อนเมื่อระยะทางใกล้เคียงกัน'}</div>
+    ${(r.feedback || []).length ? `<div style="margin-top:8px">${r.feedback.slice(0, 8).map((f) => `<div class="fb">
+      <div style="display:flex; justify-content:space-between; gap:8px"><span class="starline">${'★'.repeat(f.stars)}<span class="muted">${'★'.repeat(5 - f.stars)}</span></span>
+      <span>${f.excused ? '<span class="excused">ไม่นับ · ร้านช้า</span> ' : ''}<span class="muted" style="font-size:13px">${new Date(f.at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span></span></div>
+      ${f.tags.length ? `<div class="muted" style="font-size:13px">${f.tags.map(esc).join(' · ')}</div>` : ''}${f.comment ? `<div>“${esc(f.comment)}”</div>` : ''}</div>`).join('')}</div>` : ''}`;
+}
+function renderMoney() {
+  const r = S.rider; if (!r) return;
+  renderRating();
+  const today = new Date().toDateString();
+  const list = (r.completed || []).filter((c) => new Date(c.at).toDateString() === today);
+  $('todayPay').textContent = `฿${list.reduce((a, c) => a + c.pay, 0)}`;
+  $('statJobs').textContent = list.length;
+  $('statOrders').textContent = list.reduce((a, c) => a + c.orders, 0);
+  $('statAccept').textContent = r.offers ? Math.round(r.accepts / r.offers * 100) + '%' : '—';
+  $('history').innerHTML = list.length ? list.map((c) => `<li><span><b>${esc(c.restaurant || 'ร้านอาหาร')}</b><br>
+      <span class="muted" style="font-size:13px">${new Date(c.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} · ${c.orders} ออเดอร์</span></span>
+      <b class="num">฿${c.pay}</b></li>`).join('') : '<li class="muted">ยังไม่มีงานที่ส่งเสร็จ</li>';
+}
+
+// ====================== map (no tiles, works offline) ======================
+const canvas = $('map'), ctx = canvas.getContext('2d');
+function resizeMap() {
+  const r = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  canvas.width = Math.max(1, r.width * dpr); canvas.height = Math.max(1, r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', () => { resizeMap(); drawMap(); });
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function drawMap() {
+  if ($('app').classList.contains('hidden') || !S.pos) return;
+  const W = canvas.clientWidth, H = canvas.clientHeight; if (!W) return;
+  const pts = [S.pos];
+  if (S.job) { pts.push(S.job.pickup, ...S.job.orders.map((o) => o.dropoff)); }
+  let minLat = Math.min(...pts.map((p) => p.lat)), maxLat = Math.max(...pts.map((p) => p.lat));
+  let minLng = Math.min(...pts.map((p) => p.lng)), maxLng = Math.max(...pts.map((p) => p.lng));
+  const pad = 0.004;
+  minLat -= pad; maxLat += pad; minLng -= pad; maxLng += pad;
+  // keep aspect ratio so distances look right
+  const kx = Math.cos(toRad(S.pos.lat));
+  const spanX = (maxLng - minLng) * kx, spanY = maxLat - minLat;
+  const scale = Math.min(W / spanX, H / spanY);
+  const cx = (minLng + maxLng) / 2, cy = (minLat + maxLat) / 2;
+  const P = (p) => [W / 2 + (p.lng - cx) * kx * scale, H / 2 - (p.lat - cy) * scale];
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+  const g = 0.005;
+  for (let x = Math.floor((cx - W / 2 / scale / kx) / g) * g; x < cx + W / 2 / scale / kx; x += g) { const [px] = P({ lat: cy, lng: x }); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke(); }
+  for (let y = Math.floor((cy - H / 2 / scale) / g) * g; y < cy + H / 2 / scale; y += g) { const [, py] = P({ lat: y, lng: cx }); ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(W, py); ctx.stroke(); }
+
+  if (S.job) {
+    const open = S.job.orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
+    const needPickup = S.job.orders.some((o) => o.status === 'ASSIGNED');
+    const route = [S.pos, ...(needPickup ? [S.job.pickup] : []), ...open.map((o) => o.dropoff)];
+    ctx.strokeStyle = css('--route'); ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.beginPath();
+    route.forEach((p, i) => { const [x, y] = P(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
+    // restaurant
+    const [rx, ry] = P(S.job.pickup);
+    ctx.fillStyle = css('--ink'); ctx.fillRect(rx - 8, ry - 8, 16, 16);
+    ctx.fillStyle = css('--bg'); ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('ร', rx, ry + 1);
+    // drops
+    let n = 0;
+    for (const o of S.job.orders) {
+      if (o.status === 'CANCELLED') continue; n++;
+      const [x, y] = P(o.dropoff), done = o.status === 'DELIVERED';
+      ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fillStyle = done ? css('--line') : css('--route'); ctx.fill();
+      ctx.fillStyle = done ? css('--muted') : '#fff'; ctx.font = 'bold 12px system-ui'; ctx.fillText(done ? '✓' : String(n), x, y + 1);
+    }
+  }
+  // rider
+  const [mx, my] = P(S.pos);
+  ctx.beginPath(); ctx.arc(mx, my, 18, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,166,81,.18)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(mx, my, 9, 0, Math.PI * 2); ctx.fillStyle = css('--accent'); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+}
+
+// ====================== tabs ======================
+document.querySelector('nav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  for (const t of document.querySelectorAll('nav [data-tab]')) t.setAttribute('aria-selected', String(t === b));
+  $('tab-work').classList.toggle('hidden', b.dataset.tab !== 'work');
+  $('tab-money').classList.toggle('hidden', b.dataset.tab !== 'money');
+  if (b.dataset.tab === 'money') fetch('/api/riders/me').then((r) => r.json()).then((d) => { if (d.rider) { S.rider = d.rider; renderMoney(); } }).catch(() => {});
+  else { resizeMap(); drawMap(); }
+});
+
+// ====================== pricing chips ======================
+function loadPricing() { fetch('/api/pricing').then((r) => r.json()).then((p) => { S.pricing = p; renderChips(); }).catch(() => {}); }
+setInterval(loadPricing, 60000); // server also pushes changes instantly
+
+// ====================== alerts ======================
+function vibrate(p) { try { navigator.vibrate?.(p); } catch {} }
+function unlockAudio() { try { S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)(); S.audio.resume(); } catch {} }
+function beep() {
+  const a = S.audio; if (!a) return;
+  try {
+    [0, 0.25, 0.5].forEach((t) => {
+      const o = a.createOscillator(), g = a.createGain();
+      o.frequency.value = 880; g.gain.setValueAtTime(0.0001, a.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.3, a.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t + 0.18);
+      o.connect(g).connect(a.destination); o.start(a.currentTime + t); o.stop(a.currentTime + t + 0.2);
+    });
+  } catch {}
+}
+
+// ====================== PWA ======================
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/rider/sw.js', { scope: '/rider/' }).catch(() => {});
+
+// ====================== account ======================
+// Sign in (or sign up) first; then the "start work" screen; a returning rider resumes straight in.
+(async () => {
+  const r = (await AuthUI.me('rider')) || (await AuthUI.require('rider', { signup: true, subtitle: 'เข้าสู่ระบบเพื่อรับงานส่งอาหาร',
+    demo: 'ทดลองใช้: เบอร์ <code>0899999999</code> รหัส <code>demo1234</code>' }));
+  S.account = r.user;
+  $('hello').textContent = `สวัสดี ${r.user.name}`;
+  $('whoami').textContent = `รหัสไรเดอร์ ${r.user.riderCode} · ${r.user.phone}${r.user.vehiclePlate ? ' · ทะเบียน ' + r.user.vehiclePlate : ''}`;
+  $('login').classList.remove('hidden');
+  if (store.get('started', false)) { $('start').click(); if (store.get('online', false)) setOnline(true); }
+})();
+</script>
+</body>
+</html>

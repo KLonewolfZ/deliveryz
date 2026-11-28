@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#00a651">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Food Delivery</title>
+<link rel="manifest" href="/customer/manifest.webmanifest">
+<link rel="icon" href="/customer/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/customer/icon.svg">
+<style>
+  :root {
+    --bg:#ffffff; --surface:#f4f6f8; --card:#ffffff; --ink:#1d2127; --muted:#5f6b76; --line:#e3e7eb;
+    --accent:#00a651; --accent-ink:#ffffff; --accent-soft:#e6f6ee; --warn:#d97706; --warn-soft:#fff4e5; --danger:#c62828; --route:#2563eb;
+    --shadow:0 2px 10px rgba(0,0,0,.07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1215; --surface:#171b20; --card:#1d2228; --ink:#e8ebee; --muted:#9aa4ae; --line:#2b323a;
+            --accent-soft:#12301f; --warn-soft:#3a2a12; --route:#5b8def; --shadow:0 2px 10px rgba(0,0,0,.4); }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; }
+  body { font:16px/1.45 system-ui, -apple-system, "Noto Sans Thai", sans-serif; background:var(--bg); color:var(--ink); }
+  button, input, textarea { font:inherit; color:inherit; }
+  button { border:0; background:none; cursor:pointer; padding:0; }
+  a { color:inherit; }
+  .hidden { display:none !important; }
+  .muted { color:var(--muted); }
+  .small { font-size:14px; }
+  .num { font-variant-numeric:tabular-nums; }
+  .wrap { max-width:560px; margin:0 auto; }
+
+  /* top bar */
+  .top { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line);
+         padding:calc(8px + env(safe-area-inset-top)) 12px 8px; display:flex; align-items:center; gap:8px; min-height:56px; }
+  .top h1 { font-size:18px; margin:0; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .icon-btn { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; flex:none; }
+  .icon-btn svg { width:24px; height:24px; }
+  .acct { width:34px; height:34px; border-radius:50%; background:var(--accent); color:var(--accent-ink); display:grid; place-items:center; font-weight:800; }
+  .addr { flex:1; min-width:0; text-align:left; display:flex; flex-direction:column; min-height:44px; justify-content:center; }
+  .addr small { color:var(--muted); font-size:12px; }
+  .addr b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:16px; }
+
+  main.screen { padding:12px 16px calc(96px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; }
+  .banner { border-radius:14px; padding:10px 12px; background:var(--warn-soft); font-size:14px; display:flex; gap:8px; align-items:flex-start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; box-shadow:var(--shadow); }
+  .card h2 { margin:0 0 8px; font-size:17px; }
+  .row { display:flex; gap:12px; align-items:center; }
+  .grow { flex:1; min-width:0; }
+  .between { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+
+  /* restaurant list */
+  .rest { display:flex; gap:12px; align-items:center; text-align:left; width:100%; padding:12px; border-radius:16px; background:var(--card);
+          border:1px solid var(--line); box-shadow:var(--shadow); min-height:84px; }
+  .rest[aria-disabled="true"] { opacity:.55; }
+  .logo { width:60px; height:60px; border-radius:14px; flex:none; display:grid; place-items:center; color:#fff; font-size:26px; font-weight:800; }
+  .meta { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:13px; color:var(--muted); margin-top:2px; }
+  .pill { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--warn); color:#1d2127; }
+  .pill.grey { background:var(--surface); color:var(--muted); font-weight:600; }
+
+  /* menu */
+  .menu-item { display:flex; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+  .menu-item:last-child { border-bottom:0; }
+  .stepper { display:flex; align-items:center; gap:4px; }
+  .stepper button { width:40px; height:40px; border-radius:12px; background:var(--surface); font-size:22px; font-weight:700; line-height:1; }
+  .stepper button.add { background:var(--accent); color:var(--accent-ink); }
+  .stepper span { min-width:24px; text-align:center; font-weight:700; }
+
+  .cartbar { position:fixed; left:0; right:0; bottom:calc(64px + env(safe-area-inset-bottom)); z-index:6; padding:0 16px 10px; pointer-events:none; }
+  .cartbar button { pointer-events:auto; width:100%; max-width:528px; margin:0 auto; min-height:56px; border-radius:16px; background:var(--accent); color:var(--accent-ink);
+                    display:flex; justify-content:space-between; align-items:center; padding:0 18px; font-weight:700; font-size:16px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
+
+  .btn { min-height:52px; border-radius:14px; font-weight:700; font-size:16px; padding:0 16px; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  .btn-primary { background:var(--accent); color:var(--accent-ink); }
+  .btn-ghost { background:var(--surface); }
+  .btn-danger { color:var(--danger); border:1.5px solid var(--danger); }
+  .btn-block { width:100%; }
+  .btn:disabled { opacity:.5; }
+
+  textarea, input[type=text] { width:100%; border:1px solid var(--line); border-radius:12px; background:var(--card); padding:10px 12px; font-size:16px; }
+  textarea { min-height:64px; resize:vertical; }
+  .lines { display:flex; flex-direction:column; gap:6px; font-size:15px; }
+  .lines .between b { font-weight:600; }
+  .total { border-top:1px dashed var(--line); padding-top:8px; font-size:18px; font-weight:800; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { font-size:12px; padding:3px 9px; border-radius:99px; background:var(--warn-soft); color:var(--ink); }
+  .lock { font-size:13px; color:var(--muted); }
+  .radio { display:flex; gap:10px; align-items:center; min-height:48px; padding:0 12px; border:1px solid var(--line); border-radius:12px; }
+  .radio input { width:20px; height:20px; accent-color:var(--accent); }
+
+  /* address */
+  .opt { display:flex; gap:12px; align-items:center; width:100%; text-align:left; min-height:60px; padding:10px 12px; border:1px solid var(--line); border-radius:14px; background:var(--card); }
+  .opt[aria-pressed="true"] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  canvas.map { width:100%; aspect-ratio:1 / 1; max-height:56vh; border-radius:16px; background:var(--surface); display:block; touch-action:manipulation; }
+  canvas.map.track { aspect-ratio:4 / 3; max-height:38vh; }
+
+  /* tracking */
+  .status-head { font-size:22px; font-weight:800; margin:0; line-height:1.25; }
+  .eta { font-size:15px; color:var(--muted); }
+  .eta b { color:var(--ink); font-size:20px; }
+  .timeline { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+  .timeline li { display:flex; gap:12px; position:relative; padding-bottom:14px; }
+  .timeline li:last-child { padding-bottom:0; }
+  .timeline li::before { content:""; position:absolute; left:11px; top:24px; bottom:0; width:2px; background:var(--line); }
+  .timeline li:last-child::before { display:none; }
+  .timeline .b { width:24px; height:24px; border-radius:50%; flex:none; background:var(--surface); border:2px solid var(--line); display:grid; place-items:center; font-size:12px; color:#fff; font-weight:800; z-index:1; }
+  .timeline li.done .b { background:var(--accent); border-color:var(--accent); }
+  .timeline li.done::before { background:var(--accent); }
+  .timeline li.now .b { background:var(--bg); border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-soft); }
+  .timeline li.todo { color:var(--muted); }
+  .rider-card { display:flex; gap:12px; align-items:center; }
+  .avatar { width:44px; height:44px; border-radius:50%; background:var(--route); color:#fff; display:grid; place-items:center; font-weight:800; flex:none; }
+  .cancelled { background:var(--warn-soft); border-radius:14px; padding:12px; }
+  .ppbadge { font-size:11px; font-weight:800; color:#fff; background:#113566; border-radius:6px; padding:3px 7px; letter-spacing:.3px; }
+  .radio { align-items:flex-start; padding:12px; }
+  .radio input { margin-top:3px; }
+  .paytag { font-weight:700; font-size:13px; padding:1px 8px; border-radius:99px; background:var(--warn-soft); }
+  .paytag.ok { background:var(--accent-soft); color:var(--accent); }
+  #payBox:empty { display:none; }
+  .paycard { border-radius:20px; overflow:hidden; border:1px solid var(--line); background:var(--card); box-shadow:var(--shadow); }
+  .payhead { background:#113566; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .payhead b { font-size:17px; letter-spacing:.3px; }
+  .paybody { padding:16px; display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; }
+  .qr { width:min(260px, 72vw); aspect-ratio:1; border-radius:12px; background:#fff; padding:6px; border:1px solid var(--line); }
+  .qr img { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  .payamt { font-size:34px; font-weight:800; line-height:1.1; }
+  .demo-warn { background:#fdecea; color:#8a1c14; border-radius:12px; padding:10px 12px; font-size:14px; font-weight:600; text-align:left; }
+  .paysteps { text-align:left; margin:0; padding-left:20px; font-size:15px; color:var(--muted); align-self:stretch; }
+  .payrow { display:flex; gap:8px; width:100%; }
+  .payrow > * { flex:1; }
+  #trackHead, #rateBox, #trackMain { display:flex; flex-direction:column; gap:12px; }
+  #rateBox:empty { display:none; }
+  .rate-part { display:flex; flex-direction:column; gap:6px; padding:10px 0; border-bottom:1px solid var(--line); margin-bottom:10px; }
+  .stars { display:flex; gap:4px; }
+  .stars button { width:48px; height:48px; font-size:34px; line-height:1; color:var(--line); border-radius:10px; }
+  .stars button.on { color:#f5a623; }
+  .tagbtn { min-height:38px; padding:0 12px; border-radius:99px; border:1px solid var(--line); background:var(--card); font-size:14px; }
+  .tagbtn[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); font-weight:700; }
+  .starline { color:#f5a623; letter-spacing:1px; }
+  .rating { font-size:13px; font-weight:700; color:var(--ink); }
+  .rating .s { color:#f5a623; }
+  .bars { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+  .bars div { display:grid; grid-template-columns:28px 1fr 32px; gap:8px; align-items:center; }
+  .bars i { display:block; height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .bars i b { display:block; height:100%; background:#f5a623; }
+  .review { padding:10px 0; border-bottom:1px solid var(--line); }
+  .review:last-child { border-bottom:0; }
+
+  /* order history */
+  .hist { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--card); min-height:64px; }
+  .tag { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--surface); white-space:nowrap; }
+  .tag.live { background:var(--accent-soft); color:var(--accent); }
+  .tag.bad { color:var(--danger); }
+
+  nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:7; background:var(--bg); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom);
+             display:grid; grid-template-columns:1fr 1fr; }
+  nav.tabs a { min-height:60px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; font-size:13px; font-weight:600; color:var(--muted); text-decoration:none; position:relative; }
+  nav.tabs a[aria-current="page"] { color:var(--accent); }
+  nav.tabs svg { width:24px; height:24px; }
+  .badge { position:absolute; top:6px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:99px; background:var(--danger); color:#fff; font-size:11px; display:grid; place-items:center; }
+
+  #toast { position:fixed; left:16px; right:16px; bottom:calc(140px + env(safe-area-inset-bottom)); z-index:30; display:flex; justify-content:center; pointer-events:none; }
+  #toast.at-top { bottom:auto; top:calc(64px + env(safe-area-inset-top)); }
+  #toast div { background:var(--ink); color:var(--bg); padding:12px 16px; border-radius:12px; font-size:15px; max-width:480px; box-shadow:var(--shadow); }
+</style>
+<script src="/shared/auth.js"></script>
+</head>
+<body>
+<div class="wrap" id="root"></div>
+
+<div class="cartbar hidden" id="cartbar"><button id="cartBtn"><span id="cartCount"></span><span id="cartTotal"></span></button></div>
+
+<nav class="tabs">
+  <a href="#/" id="tabHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>สั่งอาหาร</a>
+  <a href="#/orders" id="tabOrders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>ออเดอร์ของฉัน<span class="badge hidden" id="liveBadge">0</span></a>
+</nav>
+<div id="toast" class="hidden" aria-live="polite"><div id="toastText"></div></div>
+
+<script>
+'use strict';
+// ====================== helpers ======================
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const baht = (n) => `฿${Math.round(n).toLocaleString('th-TH')}`;
+const toRad = (d) => d * Math.PI / 180;
+function km(a, b) {
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+const rideMin = (a, b) => km(a, b) * 1.35 / 22 * 60; // same model as the server
+const hhmm = (t) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+const api = async (path, body) => {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status });
+  return data;
+};
+let toastTimer;
+function toast(msg, ms = 3200) {
+  $('toastText').textContent = msg;
+  // Never cover a QR the customer is about to scan: show the message at the top instead.
+  $('toast').classList.toggle('at-top', !!document.querySelector('.paycard'));
+  $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms); }
+const ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+const ICON_USER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
+const ICON_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+const LOGO_COLORS = ['#00a651', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#0891b2'];
+
+// ====================== state ======================
+const S = {
+  user: null, // signed-in customer (session lives in an HttpOnly cookie)
+  restaurants: [], pricing: null,
+  address: store.get('address', null),
+  cart: store.get('cart', { restaurantId: null, items: {}, note: '' }),
+  quotes: new Map(), // restaurantId -> quote for the list
+  checkoutQuote: null,
+  orderCache: new Map(),
+  ws: null, wsOrderId: null, tracking: null,
+};
+const PRESETS = [
+  { id: 'home', label: 'บ้าน', detail: 'ซอยอารีย์ 1', lat: 13.7797, lng: 100.5446 },
+  { id: 'condo', label: 'คอนโด', detail: 'สามย่าน มิตรทาวน์', lat: 13.7330, lng: 100.5290 },
+  { id: 'office', label: 'ออฟฟิศ', detail: 'ถนนสาทรเหนือ', lat: 13.7210, lng: 100.5290 },
+  { id: 'siam', label: 'สยาม', detail: 'สยามสแควร์ ซอย 7', lat: 13.7450, lng: 100.5340 },
+];
+if (!S.address) S.address = { ...PRESETS[0], note: '' };
+const saveCart = () => store.set('cart', S.cart);
+const restaurant = (id) => S.restaurants.find((r) => r.id === id);
+function cartLines() {
+  const r = restaurant(S.cart.restaurantId); if (!r) return [];
+  return Object.entries(S.cart.items).filter(([, q]) => q > 0).map(([id, qty]) => ({ ...r.menu.find((m) => m.id === id), qty })).filter((l) => l.name);
+}
+const cartSubtotal = () => cartLines().reduce((a, l) => a + l.price * l.qty, 0);
+const cartCount = () => cartLines().reduce((a, l) => a + l.qty, 0);
+
+// ====================== data ======================
+async function loadRestaurants() {
+  S.restaurants = await api('/api/restaurants');
+  S.pricing = await api('/api/pricing').catch(() => null);
+}
+async function loadQuotes() {
+  const addr = S.address;
+  await Promise.all(S.restaurants.map(async (r) => {
+    try { S.quotes.set(r.id, await api('/api/quote', { restaurantId: r.id, dropoff: { lat: addr.lat, lng: addr.lng } })); } catch {}
+  }));
+}
+
+// ====================== router ======================
+const routes = [
+  [/^#?\/?$/, viewHome],
+  [/^#\/r\/([\w-]+)$/, viewRestaurant],
+  [/^#\/address$/, viewAddress],
+  [/^#\/checkout$/, viewCheckout],
+  [/^#\/o\/([\w-]+)$/, viewOrder],
+  [/^#\/orders$/, viewOrders],
+];
+let cleanup = null;
+async function route() {
+  if (cleanup) { cleanup(); cleanup = null; }
+  const h = location.hash || '#/';
+  $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'false' : 'page');
+  $('tabOrders').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'page' : 'false');
+  for (const [re, fn] of routes) { const m = h.match(re); if (m) { window.scrollTo(0, 0); await fn(...m.slice(1)); renderCartBar(); return; } }
+  location.hash = '#/';
+}
+addEventListener('hashchange', route);
+const go = (h) => { location.hash = h; };
+function topbar(title, back = '#/') {
+  return `<header class="top"><a class="icon-btn" href="${back}" aria-label="ย้อนกลับ">${ICON_BACK}</a><h1>${esc(title)}</h1></header>`;
+}
+
+// ====================== home ======================
+async function viewHome() {
+  const root = $('root');
+  root.innerHTML = `<header class="top"><span class="icon-btn" aria-hidden="true" style="color:var(--accent)">${ICON_PIN}</span>
+      <a class="addr" href="#/address"><small>ส่งที่</small><b>${esc(S.address.label)} · ${esc(S.address.detail)}</b></a>
+      <button class="icon-btn" id="account" aria-label="${S.user ? 'บัญชีของฉัน' : 'เข้าสู่ระบบ'}">${S.user ? `<span class="acct">${esc([...S.user.name][0])}</span>` : ICON_USER}</button></header>
+    <main class="screen"><div id="banner"></div><h2 style="margin:4px 0 0; font-size:18px">ร้านใกล้คุณ</h2><div id="list" class="muted">กำลังโหลดร้าน…</div></main>`;
+  try { await loadRestaurants(); } catch { $('list').textContent = 'โหลดร้านไม่ได้ ลองรีเฟรช'; return; }
+  renderHomeList();
+  await loadQuotes();
+  renderHomeList();
+}
+function renderHomeList() {
+  const p = S.pricing;
+  const hot = p && (p.period.multiplier > 1 || p.weather.multiplier > 1);
+  $('banner').innerHTML = hot ? `<div class="banner"><span>⚠︎</span><span>ตอนนี้${p.weather.multiplier > 1 ? esc(p.weather.label) : ''}${p.weather.multiplier > 1 && p.period.multiplier > 1 ? ' และเป็น' : ''}${p.period.multiplier > 1 ? esc(p.period.label) : ''} ค่าส่งอาจสูงกว่าปกติเพื่อให้มีไรเดอร์รับงานเร็วขึ้น</span></div>` : '';
+  const list = [...S.restaurants].sort((a, b) => (b.open - a.open) || (km(a, S.address) - km(b, S.address)));
+  $('list').className = '';
+  $('list').style.cssText = 'display:flex; flex-direction:column; gap:10px';
+  $('list').innerHTML = list.map((r, i) => {
+    const q = S.quotes.get(r.id), d = km(r, S.address);
+    const mins = Math.round(10 + rideMin(r, S.address) + 3);
+    return `<button class="rest" data-go="#/r/${esc(r.id)}" ${r.open ? '' : 'aria-disabled="true"'}>
+      <span class="logo" style="background:${LOGO_COLORS[S.restaurants.indexOf(r) % LOGO_COLORS.length]}">${esc([...r.name][0])}</span>
+      <span class="grow"><b style="font-size:17px">${esc(r.name)}</b>
+        <span class="meta">${ratingBadge(r.rating)}<span>${d.toFixed(1)} กม.</span><span>~${mins}–${mins + 10} นาที</span>
+          ${q ? `<span>ค่าส่ง ${baht(q.fee)}</span>${q.multiplier > 1 ? `<span class="pill">×${q.multiplier.toFixed(2)}</span>` : ''}` : ''}</span>
+        ${r.open ? '' : '<span class="pill grey" style="display:inline-block; margin-top:4px">ปิดชั่วคราว</span>'}</span></button>`;
+  }).join('');
+}
+$('root').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b && b.getAttribute('aria-disabled') !== 'true') go(b.dataset.go); else if (b) toast('ร้านนี้ปิดชั่วคราว'); });
+
+function ratingBadge(rt) {
+  if (!rt || !rt.count) return '<span>ร้านใหม่</span>';
+  return `<span class="rating"><span class="s">★</span> ${rt.avg.toFixed(1)} <span class="muted" style="font-weight:500">(${rt.count}${rt.isNew ? ' · ใหม่' : ''})</span></span>`;
+}
+function reviewsHtml(data) {
+  const rt = data.rating;
+  if (!rt.count) return '<h2>รีวิว</h2><div class="muted">ยังไม่มีรีวิว เป็นคนแรกที่รีวิวร้านนี้หลังได้รับอาหาร</div>';
+  const max = Math.max(1, ...rt.histogram);
+  return `<h2>รีวิว</h2>
+    <div class="row" style="align-items:flex-start; gap:16px">
+      <div style="text-align:center; min-width:76px"><div style="font-size:34px; font-weight:800; line-height:1">${rt.avg.toFixed(1)}</div>
+        <div class="starline">${'★'.repeat(Math.round(rt.avg))}<span class="muted">${'★'.repeat(5 - Math.round(rt.avg))}</span></div>
+        <div class="muted small">${rt.count} รีวิว</div></div>
+      <div class="bars grow" role="img" aria-label="จำนวนรีวิวแต่ละระดับดาว">${[5, 4, 3, 2, 1].map((n) =>
+        `<div><span>${n}★</span><i><b style="width:${rt.histogram[n - 1] / max * 100}%"></b></i><span class="muted num">${rt.histogram[n - 1]}</span></div>`).join('')}</div></div>
+    ${rt.topTags.length ? `<div class="chips" style="margin-top:10px">${rt.topTags.map((t) => `<span class="chip" style="${t.positive ? 'background:var(--accent-soft)' : ''}">${esc(t.label)} · ${t.count}</span>`).join('')}</div>` : ''}
+    <div style="margin-top:6px">${data.reviews.slice(0, 8).map((rv) => `<div class="review"><div class="between"><span class="starline">${'★'.repeat(rv.stars)}<span class="muted">${'★'.repeat(5 - rv.stars)}</span></span>
+      <span class="muted small">${new Date(rv.at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span></div>
+      ${rv.tags.length ? `<div class="muted small">${rv.tags.map(esc).join(' · ')}</div>` : ''}${rv.comment ? `<div>${esc(rv.comment)}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+// ====================== restaurant / menu ======================
+async function viewRestaurant(id) {
+  if (!S.restaurants.length) await loadRestaurants();
+  const r = restaurant(id); if (!r) return go('#/');
+  const q = S.quotes.get(id);
+  $('root').innerHTML = `${topbar(r.name)}<main class="screen">
+    <div class="card"><div class="row"><span class="logo" style="background:${LOGO_COLORS[S.restaurants.indexOf(r) % LOGO_COLORS.length]}">${esc([...r.name][0])}</span>
+      <div class="grow"><b style="font-size:18px">${esc(r.name)}</b><div class="meta">${ratingBadge(r.rating)}<span>${km(r, S.address).toFixed(1)} กม. จาก${esc(S.address.label)}</span>${q ? `<span>ค่าส่ง ${baht(q.fee)}</span>` : ''}</div>
+      ${r.open ? '' : '<div class="pill grey" style="display:inline-block; margin-top:4px">ร้านปิดชั่วคราว สั่งไม่ได้ตอนนี้</div>'}</div></div></div>
+    <div class="card" id="menu"></div><div class="card" id="reviews"><div class="muted">กำลังโหลดรีวิว…</div></div></main>`;
+  api(`/api/restaurants/${id}/reviews`).then((d) => { if ($('reviews')) $('reviews').innerHTML = reviewsHtml(d); }).catch(() => { if ($('reviews')) $('reviews').innerHTML = ''; });
+  const renderMenu = () => {
+    const sameShop = S.cart.restaurantId === id;
+    $('menu').innerHTML = `<h2>เมนู</h2>` + r.menu.map((m) => {
+      const qty = sameShop ? (S.cart.items[m.id] || 0) : 0;
+      return `<div class="menu-item"><div class="grow"><b>${esc(m.name)}</b><div class="muted small num">${baht(m.price)}</div></div>
+        <div class="stepper">${qty ? `<button data-dec="${m.id}" aria-label="ลด ${esc(m.name)}">−</button><span class="num">${qty}</span>` : ''}
+        <button class="add" data-inc="${m.id}" aria-label="เพิ่ม ${esc(m.name)}" ${r.open ? '' : 'disabled'}>+</button></div></div>`;
+    }).join('');
+  };
+  renderMenu();
+  $('menu').addEventListener('click', (e) => {
+    const inc = e.target.closest('[data-inc]'), dec = e.target.closest('[data-dec]');
+    if (!inc && !dec) return;
+    if (inc && S.cart.restaurantId && S.cart.restaurantId !== id && cartCount() > 0) {
+      if (!confirm(`ตะกร้ามีอาหารจาก ${restaurant(S.cart.restaurantId)?.name ?? 'ร้านอื่น'} อยู่ ล้างตะกร้าแล้วเริ่มสั่งร้านนี้?`)) return;
+      S.cart = { restaurantId: id, items: {}, note: '' };
+    }
+    if (S.cart.restaurantId !== id) S.cart = { restaurantId: id, items: {}, note: '' };
+    const mid = (inc || dec).dataset.inc || (inc || dec).dataset.dec;
+    S.cart.items[mid] = Math.max(0, Math.min(20, (S.cart.items[mid] || 0) + (inc ? 1 : -1)));
+    if (!S.cart.items[mid]) delete S.cart.items[mid];
+    saveCart(); renderMenu(); renderCartBar();
+  });
+}
+function renderCartBar() {
+  const h = location.hash;
+  const show = cartCount() > 0 && (/^#\/r\//.test(h) || h === '' || h === '#/');
+  $('cartbar').classList.toggle('hidden', !show);
+  if (!show) return;
+  $('cartCount').textContent = `ตะกร้า · ${cartCount()} รายการ`;
+  $('cartTotal').textContent = `${baht(cartSubtotal())} ›`;
+}
+$('cartBtn').addEventListener('click', () => go('#/checkout'));
+
+// ====================== address ======================
+const VIEW = { minLat: 13.700, maxLat: 13.800, minLng: 100.495, maxLng: 100.575 };
+async function viewAddress() {
+  if (!S.restaurants.length) await loadRestaurants();
+  let pick = { ...S.address };
+  $('root').innerHTML = `${topbar('ที่อยู่จัดส่ง', '#/')}<main class="screen">
+    <div style="display:flex; flex-direction:column; gap:8px" id="presets"></div>
+    <button class="opt" id="useGps"><span style="color:var(--accent)">${ICON_PIN}</span><span class="grow"><b>ใช้ตำแหน่งปัจจุบัน</b><div class="muted small">ต้องอนุญาตให้เบราว์เซอร์ใช้ตำแหน่ง</div></span></button>
+    <div class="card"><h2>หรือแตะบนแผนที่</h2><canvas class="map" id="amap" role="img" aria-label="แผนที่สำหรับเลือกจุดส่ง ร้านอาหารแสดงเป็นสี่เหลี่ยม"></canvas>
+      <div class="muted small" style="margin-top:6px">สี่เหลี่ยม = ร้านอาหาร · หมุดเขียว = จุดส่ง</div></div>
+    <label class="small muted">รายละเอียดสำหรับไรเดอร์ (ไม่บังคับ)<input type="text" id="addrNote" maxlength="80" placeholder="เช่น ตึก B ชั้น 12 ห้อง 1203" value="${esc(pick.note || '')}"></label>
+    <button class="btn btn-primary btn-block" id="saveAddr">ใช้ที่อยู่นี้</button></main>`;
+  const renderPresets = () => {
+    $('presets').innerHTML = PRESETS.map((p) => `<button class="opt" data-preset="${p.id}" aria-pressed="${pick.id === p.id}">
+      <span style="color:var(--accent)">${ICON_PIN}</span><span class="grow"><b>${esc(p.label)}</b><div class="muted small">${esc(p.detail)}</div></span></button>`).join('');
+  };
+  const canvas = $('amap'), ctx = canvas.getContext('2d');
+  const size = () => { const r = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1; canvas.width = r.width * dpr; canvas.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  const P = (p) => { const W = canvas.clientWidth, H = canvas.clientHeight; return [(p.lng - VIEW.minLng) / (VIEW.maxLng - VIEW.minLng) * W, (VIEW.maxLat - p.lat) / (VIEW.maxLat - VIEW.minLat) * H]; };
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const draw = () => {
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    ctx.clearRect(0, 0, W, H); ctx.strokeStyle = css('--line');
+    for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo(i * W / 8, 0); ctx.lineTo(i * W / 8, H); ctx.moveTo(0, i * H / 8); ctx.lineTo(W, i * H / 8); ctx.stroke(); }
+    ctx.font = '12px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (const r of S.restaurants) { const [x, y] = P(r); ctx.fillStyle = css('--ink'); ctx.fillRect(x - 5, y - 5, 10, 10); ctx.fillStyle = css('--muted'); ctx.fillText(r.name, x + 8, y); }
+    const [x, y] = P(pick);
+    ctx.fillStyle = css('--accent'); ctx.beginPath(); ctx.arc(x, y - 14, 10, Math.PI, 0); ctx.lineTo(x, y); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y - 14, 4, 0, Math.PI * 2); ctx.fill();
+  };
+  renderPresets(); size(); draw();
+  const onResize = () => { size(); draw(); }; addEventListener('resize', onResize); cleanup = () => removeEventListener('resize', onResize);
+  $('presets').addEventListener('click', (e) => { const b = e.target.closest('[data-preset]'); if (!b) return; pick = { ...PRESETS.find((p) => p.id === b.dataset.preset), note: $('addrNote').value }; renderPresets(); draw(); });
+  canvas.addEventListener('click', (e) => {
+    const r = canvas.getBoundingClientRect();
+    pick = { id: 'map', label: 'จุดที่เลือกบนแผนที่', detail: '', lat: VIEW.maxLat - (e.clientY - r.top) / r.height * (VIEW.maxLat - VIEW.minLat),
+             lng: VIEW.minLng + (e.clientX - r.left) / r.width * (VIEW.maxLng - VIEW.minLng), note: $('addrNote').value };
+    pick.detail = `${pick.lat.toFixed(4)}, ${pick.lng.toFixed(4)}`;
+    renderPresets(); draw();
+  });
+  $('useGps').addEventListener('click', () => {
+    if (!navigator.geolocation) return toast('อุปกรณ์นี้ไม่รองรับตำแหน่ง');
+    navigator.geolocation.getCurrentPosition((p) => {
+      pick = { id: 'gps', label: 'ตำแหน่งปัจจุบัน', detail: `${p.coords.latitude.toFixed(4)}, ${p.coords.longitude.toFixed(4)}`, lat: p.coords.latitude, lng: p.coords.longitude, note: $('addrNote').value };
+      renderPresets(); draw();
+    }, () => toast('หาตำแหน่งไม่ได้ ลองเลือกจากรายการหรือแผนที่แทน'), { enableHighAccuracy: true, timeout: 10000 });
+  });
+  $('saveAddr').addEventListener('click', () => {
+    pick.note = $('addrNote').value.trim();
+    S.address = pick; store.set('address', pick); S.quotes.clear();
+    history.length > 1 ? history.back() : go('#/');
+  });
+}
+
+// ====================== checkout ======================
+const FACTOR_LABEL = (q) => {
+  const f = q.factors, out = [];
+  if (f.time.multiplier > 1) out.push(`${f.time.label} ×${f.time.multiplier}`);
+  if (f.weather.multiplier > 1) out.push(`${f.weather.label} ×${f.weather.multiplier}`);
+  if (f.demand.multiplier > 1) out.push(`${f.demand.label} ×${f.demand.multiplier}`);
+  if (q.capped) out.push(`จำกัดไม่เกิน ×${q.multiplier}`);
+  return out;
+};
+async function viewCheckout() {
+  if (!S.restaurants.length) await loadRestaurants();
+  const r = restaurant(S.cart.restaurantId);
+  if (!r || !cartCount()) return go('#/');
+  $('root').innerHTML = `${topbar('ยืนยันคำสั่งซื้อ', `#/r/${r.id}`)}<main class="screen">
+    <div class="card"><div class="between"><h2 style="margin:0">${esc(r.name)}</h2><a href="#/r/${esc(r.id)}" class="small" style="color:var(--accent); font-weight:700">แก้ไข</a></div>
+      <div class="lines" style="margin-top:8px">${cartLines().map((l) => `<div class="between"><span>${l.qty}× ${esc(l.name)}</span><span class="num">${baht(l.price * l.qty)}</span></div>`).join('')}</div>
+      <label class="small muted" style="display:block; margin-top:10px">หมายเหตุถึงร้าน<textarea id="note" maxlength="200" placeholder="เช่น ไม่เผ็ด ไม่ใส่ผัก">${esc(S.cart.note || '')}</textarea></label></div>
+    <a class="card" href="#/address" style="text-decoration:none; display:flex; gap:12px; align-items:center"><span style="color:var(--accent)">${ICON_PIN}</span>
+      <span class="grow"><b>ส่งที่ ${esc(S.address.label)}</b><div class="muted small">${esc(S.address.detail)}${S.address.note ? ' · ' + esc(S.address.note) : ''} · ${km(r, S.address).toFixed(1)} กม.</div></span><span class="muted">›</span></a>
+    <div class="card" id="priceCard"><div class="muted">กำลังคำนวณค่าส่ง…</div></div>
+    <div class="card"><h2>ชำระเงิน</h2><div style="display:flex; flex-direction:column; gap:8px">
+      <label class="radio"><input type="radio" name="pay" value="promptpay" ${store.get('payMethod', 'promptpay') === 'promptpay' ? 'checked' : ''}>
+        <span class="grow"><b>พร้อมเพย์ (สแกน QR)</b><div class="muted small">จ่ายผ่านแอปธนาคารใดก็ได้ ร้านจะได้รับออเดอร์หลังชำระเงิน</div></span><span class="ppbadge" aria-hidden="true">PromptPay</span></label>
+      <label class="radio"><input type="radio" name="pay" value="cash" ${store.get('payMethod', 'promptpay') === 'cash' ? 'checked' : ''}>
+        <span class="grow"><b>เงินสดปลายทาง</b><div class="muted small">จ่ายไรเดอร์ตอนรับอาหาร เตรียมเงินให้พอดีจะช่วยได้มาก</div></span></label></div></div>
+    <button class="btn btn-primary btn-block" id="place" disabled>สั่งอาหาร</button></main>`;
+  $('note').addEventListener('input', (e) => { S.cart.note = e.target.value; saveCart(); });
+  let timer;
+  const refreshQuote = async () => {
+    try {
+      const prev = S.checkoutQuote;
+      S.checkoutQuote = await api('/api/quote', { restaurantId: r.id, dropoff: { lat: S.address.lat, lng: S.address.lng } });
+      if (prev && prev.fee !== S.checkoutQuote.fee) toast(`ค่าส่งเปลี่ยนเป็น ${baht(S.checkoutQuote.fee)} ตามสถานการณ์ตอนนี้`);
+      renderPrice();
+    } catch { $('priceCard').innerHTML = '<div class="muted">คำนวณค่าส่งไม่ได้ ลองใหม่อีกครั้ง</div>'; }
+  };
+  const renderPrice = () => {
+    const q = S.checkoutQuote; if (!q) return;
+    const left = q.expiresAt - Date.now();
+    const chips = FACTOR_LABEL(q);
+    $('priceCard').innerHTML = `<h2>สรุปราคา</h2><div class="lines">
+      <div class="between"><span>ค่าอาหาร</span><b class="num">${baht(cartSubtotal())}</b></div>
+      <div class="between"><span>ค่าส่ง (${q.roadKm.toFixed(1)} กม.)</span><b class="num">${baht(q.fee)}</b></div>
+      ${q.multiplier > 1 ? `<div class="muted small">ค่าส่งปกติ ${baht(q.normalFee)} · ตอนนี้ ×${q.multiplier.toFixed(2)}</div><div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>` : ''}
+      <div class="between total"><span>รวม</span><span class="num">${baht(cartSubtotal() + q.fee)}</span></div>
+      <div class="lock num" id="lock">ล็อกราคานี้ไว้ ${Math.max(0, Math.floor(left / 60000))}:${String(Math.max(0, Math.floor(left / 1000) % 60)).padStart(2, '0')} นาที</div></div>`;
+    $('place').disabled = false;
+    $('place').textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + q.fee)}`;
+  };
+  await refreshQuote();
+  timer = setInterval(() => {
+    const q = S.checkoutQuote; if (!q) return;
+    if (Date.now() > q.expiresAt - 5000) refreshQuote(); else renderPrice();
+  }, 1000);
+  cleanup = () => clearInterval(timer);
+  $('place').addEventListener('click', async () => {
+    if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อสั่งอาหาร'))) return;
+    const q = S.checkoutQuote; if (!q) return;
+    $('place').disabled = true; $('place').textContent = 'กำลังสั่ง…';
+    try {
+      const note = [S.cart.note.trim()].filter(Boolean).join(' · ');
+      const order = await api('/api/orders', { restaurantId: r.id, dropoff: { lat: S.address.lat, lng: S.address.lng },
+        items: cartLines().map((l) => ({ id: l.id, qty: l.qty })), note: note || undefined, quoteId: q.id, paymentMethod: payMethod() });
+      store.set(`addr:${order.id}`, S.address);
+      S.cart = { restaurantId: null, items: {}, note: '' }; saveCart(); S.checkoutQuote = null;
+      if (order.price.fee !== q.fee) toast(`ราคาหมดเวลาล็อก ค่าส่งจริง ${baht(order.price.fee)}`);
+      go(`#/o/${order.id}`);
+    } catch (err) {
+      if (err.status === 401) { S.user = null; $('place').disabled = false; renderPrice(); signIn('เข้าสู่ระบบอีกครั้ง'); return; }
+      toast(err.message === 'restaurant is closed' ? 'ร้านเพิ่งปิดชั่วคราว สั่งไม่ได้ตอนนี้' : 'สั่งไม่สำเร็จ ลองใหม่อีกครั้ง', 4000);
+      $('place').disabled = false; renderPrice();
+    }
+  });
+}
+
+// ====================== order tracking ======================
+const CANCEL_TH = { customer_cancelled: 'คุณยกเลิกออเดอร์นี้', sold_out: 'ร้านแจ้งว่าวัตถุดิบหมด', too_busy: 'ร้านยุ่งมาก รับออเดอร์ไม่ได้',
+  closing: 'ร้านกำลังจะปิด', other: 'ร้านยกเลิกออเดอร์', restaurant_rejected: 'ร้านปฏิเสธออเดอร์', restaurant_timeout: 'ร้านไม่ได้ยืนยันออเดอร์ทันเวลา',
+  payment_expired: 'หมดเวลาชำระเงิน 15 นาที' };
+const CANCELLABLE = ['AWAITING_PAYMENT', 'PENDING_RESTAURANT', 'SEARCHING', 'OFFERED'];
+/** What happens to the money when an order did not go through. */
+function moneyNote(o) {
+  const p = S.payment?.orderId === o.id ? S.payment : o.payment;
+  if (p?.status === 'REFUND_PENDING') return ` คุณชำระไปแล้ว ${baht(p.amount)} ทีมงานจะโอนคืนให้ (อ้างอิง ${p.ref})`;
+  if (p?.status === 'REFUNDED') return ` คืนเงิน ${baht(p.amount)} ให้แล้ว`;
+  return ' คุณจะไม่ถูกเก็บเงิน';
+}
+const PAY_TH = { PENDING: 'รอชำระ', PAID: 'ชำระแล้ว', COLLECT_ON_DELIVERY: 'จ่ายไรเดอร์ตอนรับอาหาร', COLLECTED: 'จ่ายเงินสดแล้ว',
+  EXPIRED: 'หมดเวลาชำระ', CANCELLED: 'ไม่ได้เก็บเงิน', REFUND_PENDING: 'รอคืนเงิน', REFUNDED: 'คืนเงินแล้ว' };
+function headline(o, t) {
+  const stops = t?.stopsBefore ?? o.stopsBefore;
+  switch (o.status) {
+    case 'AWAITING_PAYMENT': return 'รอชำระเงินผ่านพร้อมเพย์';
+    case 'PENDING_RESTAURANT': return 'รอร้านยืนยันออเดอร์';
+    case 'SEARCHING': case 'OFFERED':
+      return o.prepMin ? (o.foodReady ? 'อาหารพร้อมแล้ว กำลังหาไรเดอร์' : 'ร้านกำลังทำอาหารของคุณ') : 'กำลังหาไรเดอร์ให้คุณ';
+    case 'ASSIGNED': return o.foodReady ? `ไรเดอร์ ${o.riderId} กำลังไปรับอาหาร` : `ไรเดอร์ ${o.riderId} กำลังไปที่ร้าน`;
+    case 'PICKED_UP': return stops > 0 ? `ไรเดอร์กำลังส่งอีก ${stops} ที่ก่อนถึงคุณ` : 'ไรเดอร์กำลังมาหาคุณ';
+    case 'DELIVERED': return 'ส่งถึงแล้ว ทานให้อร่อย!';
+    case 'NO_RIDER': return 'ขออภัย ตอนนี้หาไรเดอร์ไม่ได้';
+    case 'CANCELLED': return 'ออเดอร์ถูกยกเลิก';
+  }
+  return o.status;
+}
+function arrival(o, t) {
+  if (['DELIVERED', 'CANCELLED', 'NO_RIDER', 'AWAITING_PAYMENT'].includes(o.status)) return null;
+  const eta = t?.etaMin ?? o.etaMin;
+  if (eta != null && ['ASSIGNED', 'PICKED_UP'].includes(o.status)) return { at: Date.now() + eta * 60000, exact: true };
+  const r = restaurant(o.restaurantKey), dest = o.dropoff;
+  const ride = r ? rideMin(r, dest) + 2 : 15;
+  const ready = o.readyAt ?? (o.createdAt + 12 * 60000);
+  return { at: Math.max(Date.now(), ready) + ride * 60000, exact: false };
+}
+function timeline(o) {
+  const at = (ev) => o.history.find((h) => h.event === ev)?.at;
+  const accepted = o.history.find((h) => h.event === 'SEARCHING')?.at;
+  const steps = [
+    ['สั่งอาหารแล้ว', o.createdAt],
+    [o.prepMin ? `ร้านรับออเดอร์ · ทำประมาณ ${o.prepMin} นาที` : 'ร้านรับออเดอร์', accepted],
+    [o.riderId ? `ไรเดอร์ ${o.riderId} รับงาน` : 'ไรเดอร์รับงาน', at('ASSIGNED')],
+    ['ไรเดอร์รับอาหารแล้ว', at('PICKED_UP')],
+    ['ส่งถึงแล้ว', at('DELIVERED')],
+  ];
+  const reached = { PENDING_RESTAURANT: 0, SEARCHING: 1, OFFERED: 1, ASSIGNED: 2, PICKED_UP: 3, DELIVERED: 4 }[o.status] ?? 0;
+  return `<ol class="timeline">${steps.map(([label, t], i) => `<li class="${i < reached || o.status === 'DELIVERED' ? 'done' : i === reached ? 'now' : 'todo'}">
+    <span class="b">${i < reached || o.status === 'DELIVERED' ? '✓' : ''}</span><span class="grow between"><span>${esc(label)}</span><span class="muted small num">${t && (i <= reached) ? hhmm(t) : ''}</span></span></li>`).join('')}</ol>`;
+}
+async function viewOrder(id) {
+  if (!S.restaurants.length) await loadRestaurants().catch(() => {});
+  $('root').innerHTML = `${topbar('ติดตามออเดอร์', '#/orders')}<main class="screen" id="track"><div class="muted">กำลังโหลด…</div></main>`;
+  let o;
+  if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อดูออเดอร์'))) { go('#/'); return; }
+  try { o = await api(`/api/orders/${id}`); } catch { $('track').innerHTML = '<div class="muted">ไม่พบออเดอร์นี้ในบัญชีของคุณ</div>'; return; }
+  S.orderCache.set(id, o); S.tracking = null;
+  const addr = store.get(`addr:${id}`, null);
+  if (!S.ratingTags) S.ratingTags = await api('/api/rating-tags').catch(() => null);
+  $('track').innerHTML = '<div id="trackHead"></div><div id="payBox"></div><div id="rateBox"></div><div id="trackMain"></div>';
+  S.payment = null;
+  if (o.payment?.method === 'promptpay') S.payment = await api(`/api/payments/${o.payment.id}`).then((p) => ({ ...p, orderId: o.id })).catch(() => null);
+  $('track').style.cssText = 'display:flex; flex-direction:column; gap:12px';
+  const render = () => {
+    const t = S.tracking, a = arrival(o, t), live = !['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status);
+    const html = `
+      <div class="card"><p class="status-head">${esc(headline(o, t))}</p>
+        ${a ? `<div class="eta" style="margin-top:4px">${a.exact ? 'ถึงประมาณ' : 'คาดว่าจะถึงประมาณ'} <b class="num">${hhmm(a.at)}</b> · อีก ~${Math.max(1, Math.round((a.at - Date.now()) / 60000))} นาที</div>` : ''}
+        ${o.status === 'CANCELLED' || o.status === 'NO_RIDER' ? `<div class="cancelled" style="margin-top:10px">${esc((o.status === 'NO_RIDER' ? 'ไม่มีไรเดอร์ว่างในตอนนี้' : (CANCEL_TH[o.cancelReason] ?? 'ออเดอร์ถูกยกเลิก')) + moneyNote(o))}</div>` : ''}</div><!--split-->
+      ${live || o.status === 'DELIVERED' ? `<canvas class="map track" id="tmap" role="img" aria-label="แผนที่แสดงร้าน ตำแหน่งไรเดอร์ และจุดส่ง"></canvas>` : ''}
+      ${o.riderId && live ? `<div class="card rider-card"><span class="avatar">${esc(o.riderId.slice(0, 2))}</span><div class="grow"><b>ไรเดอร์ ${esc(o.riderId)}</b>
+        <div class="muted small">${o.status === 'ASSIGNED' ? (t?.etaToPickupMin != null || o.etaToPickupMin != null ? `ถึงร้านในอีก ~${Math.max(1, Math.round(t?.etaToPickupMin ?? o.etaToPickupMin))} นาที` : 'กำลังไปที่ร้าน') : 'กำลังนำอาหารมาส่ง'}</div></div></div>` : ''}
+      <div class="card">${timeline(o)}</div>
+      <div class="card"><div class="between"><h2 style="margin:0">${esc(o.restaurant ?? 'ร้านอาหาร')}</h2><span class="muted small">#${esc(o.id)}</span></div>
+        <div class="lines" style="margin-top:8px">${o.items.map((l) => `<div class="between"><span>${l.qty}× ${esc(l.name)}</span><span class="num">${baht(l.price * l.qty)}</span></div>`).join('')}
+        ${o.note ? `<div class="muted small">หมายเหตุ: ${esc(o.note)}</div>` : ''}
+        <div class="between"><span>ค่าส่ง${o.price.multiplier > 1 ? ` (×${o.price.multiplier.toFixed(2)})` : ''}</span><span class="num">${baht(o.price.fee)}</span></div>
+        <div class="between total"><span>รวม</span><span class="num">${baht(o.subtotal + o.price.fee)}</span></div>
+        ${o.payment ? `<div class="between small"><span class="muted">${o.payment.method === 'promptpay' ? 'พร้อมเพย์' : 'เงินสดปลายทาง'}</span><span class="paytag ${['PAID', 'COLLECTED', 'REFUNDED'].includes((S.payment?.orderId === o.id ? S.payment : o.payment).status) ? 'ok' : ''}">${PAY_TH[(S.payment?.orderId === o.id ? S.payment : o.payment).status] ?? ''}</span></div>` : ''}</div>
+        ${addr ? `<div class="muted small" style="margin-top:8px">ส่งที่ ${esc(addr.label)} · ${esc(addr.detail)}${addr.note ? ' · ' + esc(addr.note) : ''}</div>` : ''}</div>
+      ${CANCELLABLE.includes(o.status) ? '<button class="btn btn-danger btn-block" id="cancel">ยกเลิกออเดอร์</button><div class="muted small" style="text-align:center">ยกเลิกได้จนกว่าไรเดอร์จะรับงาน</div>' : ''}
+      ${['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status) && restaurant(o.restaurantKey) ? '<button class="btn btn-primary btn-block" id="again">สั่งอีกครั้ง</button>' : ''}`;
+    const [head, main] = html.split('<!--split-->');
+    $('trackHead').innerHTML = head; $('trackMain').innerHTML = main;
+    renderRate(); renderPay();
+    drawTrack();
+  };
+
+  // ---------- PromptPay box (re-rendered only when the payment changes, so the QR never flickers) ----------
+  let payShown = null, payTimer = null;
+  const renderPay = () => {
+    const box = $('payBox'); if (!box) return;
+    const p = S.payment;
+    if (!p || p.method !== 'promptpay' || p.status !== 'PENDING' || o.status !== 'AWAITING_PAYMENT') { box.innerHTML = ''; payShown = null; clearInterval(payTimer); return; }
+    if (payShown === p.id) return;
+    payShown = p.id;
+    const qr = `/api/payments/${p.id}/qr.png`;
+    box.innerHTML = `<div class="paycard" aria-label="ชำระเงินด้วยพร้อมเพย์">
+      <div class="payhead"><b>PromptPay · พร้อมเพย์</b><span class="small">Thai QR Payment</span></div>
+      <div class="paybody">
+        ${p.payee.demo ? '<div class="demo-warn">QR ตัวอย่างสำหรับทดสอบ ปลายทางคือ 000-000-0000 ซึ่งไม่มีเจ้าของ ห้ามโอนเงินจริง</div>' : ''}
+        <div class="muted small">ยอดที่ต้องชำระ</div><div class="payamt num">${baht(p.amount)}</div>
+        <div class="qr"><img src="${qr}" alt="QR พร้อมเพย์ ยอด ${baht(p.amount)}" width="640" height="640"></div>
+        <div class="small">ชื่อบัญชี <b>${esc(p.payee.name)}</b> · ${esc(p.payee.id)}</div>
+        <div class="small muted">หมดเวลาชำระใน <b class="num" id="payLeft">--:--</b> · อ้างอิง ${esc(p.ref)}</div>
+        <ol class="paysteps"><li>บันทึก QR หรือแคปหน้าจอ</li><li>เปิดแอปธนาคาร เลือก “สแกน” แล้วเลือกรูปจากคลังภาพ</li><li>ตรวจว่ายอดเป็น <b>${baht(p.amount)}</b> แล้วยืนยัน</li><li>หน้านี้จะอัปเดตเองเมื่อได้รับเงิน ไม่ต้องส่งสลิป</li></ol>
+        <div class="payrow"><a class="btn btn-ghost" href="${qr}" download="promptpay-${esc(p.ref)}.png">บันทึก QR</a>
+          ${p.canSimulate ? '<button class="btn btn-primary" id="simPay">จำลองว่าจ่ายแล้ว</button>' : ''}</div>
+        ${p.canSimulate ? '<div class="muted small">ปุ่มจำลองมีเฉพาะโหมดทดลอง ระบบจริงยืนยันจากธนาคารหรือทีมงาน</div>' : ''}
+      </div></div>`;
+    const tick = () => {
+      const left = p.expiresAt - Date.now(), el = $('payLeft'); if (!el) return clearInterval(payTimer);
+      el.textContent = `${Math.max(0, Math.floor(left / 60000))}:${String(Math.max(0, Math.floor(left / 1000) % 60)).padStart(2, '0')}`;
+    };
+    clearInterval(payTimer); tick(); payTimer = setInterval(tick, 1000);
+  };
+  $('track').addEventListener('click', async (e) => {
+    if (e.target.id !== 'simPay') return;
+    e.target.disabled = true; e.target.textContent = 'กำลังยืนยัน…';
+    try { await api(`/api/payments/${S.payment.id}/simulate-paid`, {}); } catch { toast('จำลองการชำระไม่สำเร็จ'); e.target.disabled = false; e.target.textContent = 'จำลองว่าจ่ายแล้ว'; }
+  });
+
+  // ---------- rating (separate box: live updates re-render the rest, never this) ----------
+  const R = { rider: { stars: 0, tags: new Set(), comment: '' }, restaurant: { stars: 0, tags: new Set(), comment: '' },
+              shown: null, sending: false, given: null };
+  const TAG_HINT = { rider: 'ไรเดอร์', restaurant: 'ร้าน' };
+  const stars = (part, n) => `<div class="stars" role="radiogroup" aria-label="ให้คะแนน${TAG_HINT[part]}">${[1, 2, 3, 4, 5].map((i) =>
+    `<button role="radio" aria-checked="${n === i}" aria-label="${i} ดาว" data-star="${part}:${i}" class="${i <= n ? 'on' : ''}">★</button>`).join('')}</div>`;
+  const STAR_WORD = ['', 'แย่มาก', 'ไม่ดี', 'พอใช้', 'ดี', 'ดีมาก'];
+  const partHtml = (part, title) => {
+    const st = R[part], tags = Object.entries(S.ratingTags?.[part] ?? {}).filter(([, t]) => st.stars >= 4 ? t.positive : !t.positive);
+    return `<div class="rate-part"><b>${title}</b>${stars(part, st.stars)}
+      ${st.stars ? `<div class="muted small" style="margin:-2px 0 6px">${STAR_WORD[st.stars]} · ${st.stars >= 4 ? 'ชอบอะไรเป็นพิเศษ?' : 'มีปัญหาตรงไหน?'}</div>
+        <div class="chips">${tags.map(([id, t]) => `<button class="tagbtn" aria-pressed="${st.tags.has(id)}" data-tag="${part}:${id}">${esc(t.label)}</button>`).join('')}</div>
+        <textarea data-comment="${part}" maxlength="300" placeholder="เขียนเพิ่มเติม (ไม่บังคับ)" style="margin-top:8px">${esc(st.comment)}</textarea>` : ''}</div>`;
+  };
+  const renderRate = () => {
+    const box = $('rateBox'); if (!box) return;
+    if (o.status !== 'DELIVERED') { box.innerHTML = ''; R.shown = null; return; }
+    const key = o.rated ? 'done' : 'form';
+    if (R.shown === key && key === 'form') return; // keep the form (and typed text) as is
+    R.shown = key;
+    if (o.rated) {
+      if (!R.given) { api(`/api/orders/${o.id}/rating`).then((d) => { R.given = d.rating; R.shown = null; renderRate(); }).catch(() => {}); }
+      const g = R.given;
+      box.innerHTML = `<div class="card"><h2>ขอบคุณสำหรับคะแนน</h2><div class="lines">
+        ${g?.rider ? `<div class="between"><span>ไรเดอร์ ${esc(o.riderId)}</span><span class="starline">${'★'.repeat(g.rider.stars)}<span class="muted">${'★'.repeat(5 - g.rider.stars)}</span></span></div>` : ''}
+        ${g?.restaurant ? `<div class="between"><span>${esc(o.restaurant ?? 'ร้าน')}</span><span class="starline">${'★'.repeat(g.restaurant.stars)}<span class="muted">${'★'.repeat(5 - g.restaurant.stars)}</span></span></div>` : ''}
+        ${g?.rider?.excused ? '<div class="muted small">คะแนนไรเดอร์รอบนี้ไม่ถูกนับ เพราะความล่าช้ามาจากร้าน</div>' : ''}</div></div>`;
+      return;
+    }
+    const late = o.restaurantLateMin;
+    box.innerHTML = `<div class="card" id="rateCard"><h2>ให้คะแนนออเดอร์นี้</h2>
+      ${late >= 5 ? `<div class="banner" style="margin-bottom:10px">ร้านทำอาหารช้ากว่าที่แจ้งไว้ประมาณ ${Math.round(late)} นาที ถ้าคุณให้ไรเดอร์ 1–3 ดาวเพราะความช้านี้ ระบบจะไม่นับเป็นความผิดของไรเดอร์</div>` : ''}
+      ${partHtml('rider', `ไรเดอร์ ${esc(o.riderId)} เป็นอย่างไรบ้าง?`)}
+      ${partHtml('restaurant', `อาหารจาก ${esc(o.restaurant ?? 'ร้าน')} เป็นอย่างไร?`)}
+      <button class="btn btn-primary btn-block" id="sendRate" ${R.rider.stars || R.restaurant.stars ? '' : 'disabled'}>ส่งคะแนน</button>
+      <div class="muted small" style="text-align:center; margin-top:6px">รีวิวร้านจะแสดงต่อลูกค้าคนอื่นโดยไม่มีชื่อคุณ · ความเห็นถึงไรเดอร์เห็นแค่ไรเดอร์</div></div>`;
+  };
+  const rerenderForm = () => { R.shown = null; renderRate(); };
+  $('track').addEventListener('input', (e) => { const p = e.target.dataset.comment; if (p) R[p].comment = e.target.value; });
+  $('track').addEventListener('click', async (e) => {
+    const s = e.target.closest('[data-star]'), t = e.target.closest('[data-tag]');
+    if (s) { const [p, n] = s.dataset.star.split(':'); const was = R[p].stars; R[p].stars = Number(n);
+      if ((was >= 4) !== (R[p].stars >= 4)) R[p].tags.clear(); rerenderForm(); return; }
+    if (t) { const [p, id] = t.dataset.tag.split(':'); R[p].tags.has(id) ? R[p].tags.delete(id) : R[p].tags.add(id); rerenderForm(); return; }
+    if (e.target.id === 'sendRate' && !R.sending) {
+      R.sending = true; e.target.disabled = true; e.target.textContent = 'กำลังส่ง…';
+      const part = (p) => R[p].stars ? { stars: R[p].stars, tags: [...R[p].tags], comment: R[p].comment.trim() } : undefined;
+      try {
+        await api(`/api/orders/${o.id}/rating`, { rider: part('rider'), restaurant: part('restaurant') });
+        o.rated = true; R.given = null; R.shown = null; renderRate(); toast('ขอบคุณสำหรับคะแนน!'); updateLiveBadge();
+      } catch (err) {
+        toast(err.status === 409 ? 'ออเดอร์นี้ให้คะแนนไปแล้ว' : 'ส่งคะแนนไม่สำเร็จ ลองใหม่อีกครั้ง');
+        R.sending = false; rerenderForm();
+      }
+    }
+  });
+  const drawTrack = () => {
+    const c = $('tmap'); if (!c) return;
+    const ctx = c.getContext('2d'), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+    c.width = W * dpr; c.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const shop = o.pickup, home = o.dropoff, rider = S.tracking ? { lat: S.tracking.lat, lng: S.tracking.lng } : o.riderLocation;
+    const pts = [shop, home, ...(rider && o.riderId ? [rider] : [])];
+    let minLat = Math.min(...pts.map((p) => p.lat)) - 0.003, maxLat = Math.max(...pts.map((p) => p.lat)) + 0.003;
+    let minLng = Math.min(...pts.map((p) => p.lng)) - 0.003, maxLng = Math.max(...pts.map((p) => p.lng)) + 0.003;
+    const kx = Math.cos(toRad((minLat + maxLat) / 2)), scale = Math.min(W / ((maxLng - minLng) * kx), H / (maxLat - minLat));
+    const cx = (minLng + maxLng) / 2, cy = (minLat + maxLat) / 2;
+    const P = (p) => [W / 2 + (p.lng - cx) * kx * scale, H / 2 - (p.lat - cy) * scale];
+    const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    ctx.clearRect(0, 0, W, H);
+    ctx.setLineDash([6, 6]); ctx.strokeStyle = css('--muted'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(...P(shop)); ctx.lineTo(...P(home)); ctx.stroke(); ctx.setLineDash([]);
+    if (rider && o.riderId && ['ASSIGNED', 'PICKED_UP'].includes(o.status)) {
+      ctx.strokeStyle = css('--route'); ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(...P(rider));
+      if (o.status === 'ASSIGNED') ctx.lineTo(...P(shop));
+      ctx.lineTo(...P(home)); ctx.stroke();
+    }
+    const [sx, sy] = P(shop); ctx.fillStyle = css('--ink'); ctx.fillRect(sx - 9, sy - 9, 18, 18);
+    const [hx, hy] = P(home); ctx.fillStyle = css('--accent'); ctx.beginPath(); ctx.arc(hx, hy - 16, 11, Math.PI, 0); ctx.lineTo(hx, hy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx, hy - 16, 4.5, 0, Math.PI * 2); ctx.fill();
+    if (rider && o.riderId && o.status !== 'DELIVERED') {
+      const [rx, ry] = P(rider);
+      ctx.beginPath(); ctx.arc(rx, ry, 16, 0, Math.PI * 2); ctx.fillStyle = 'rgba(37,99,235,.18)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, ry, 8, 0, Math.PI * 2); ctx.fillStyle = css('--route'); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+  };
+  render();
+  $('track').addEventListener('click', async (e) => {
+    if (e.target.id === 'cancel') {
+      if (!confirm('ยกเลิกออเดอร์นี้?')) return;
+      try { await api(`/api/orders/${o.id}/cancel`, {}); }
+      catch (err) { toast(err.status === 409 ? 'ยกเลิกไม่ได้แล้ว ไรเดอร์รับงานไปแล้ว' : 'ยกเลิกไม่สำเร็จ'); }
+    } else if (e.target.id === 'again') {
+      S.cart = { restaurantId: o.restaurantKey, items: Object.fromEntries(o.items.filter((l) => l.id).map((l) => [l.id, l.qty])), note: o.note || '' };
+      saveCart(); go(`#/r/${o.restaurantKey}`);
+    }
+  });
+  // live updates
+  const notify = (prev, next) => {
+    if (prev.status === next.status && prev.foodReady === next.foodReady) return;
+    const msg = next.foodReady && !prev.foodReady && next.status !== 'PICKED_UP' ? 'ร้านทำอาหารเสร็จแล้ว' : headline(next, S.tracking);
+    toast(msg); try { navigator.vibrate?.(120); } catch {}
+    document.title = msg;
+  };
+  let retry = 0, closed = false, ws;
+  const connect = () => {
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=customer&orderId=${encodeURIComponent(id)}`);
+    S.ws = ws;
+    ws.onopen = () => { retry = 0; };
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'order:update') { const prev = o; o = m.data; S.orderCache.set(id, o); notify(prev, o); render(); updateLiveBadge(); }
+      else if (m.type === 'tracking') { S.tracking = m.data; render(); }
+      else if (m.type === 'payment') {
+        const was = S.payment?.status; S.payment = { ...m.data, orderId: o.id };
+        if (was === 'PENDING' && m.data.status === 'PAID') { toast(`ได้รับเงิน ${baht(m.data.amount)} แล้ว ส่งออเดอร์ให้ร้านแล้ว`, 4000); try { navigator.vibrate?.([80, 60, 80]); } catch {} }
+        payShown = null; render();
+      }
+    };
+    ws.onclose = (e) => { if (!closed && e.code !== 4004 && !['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status)) setTimeout(connect, Math.min(10000, 1000 * 2 ** retry++)); };
+  };
+  connect();
+  const tick = setInterval(render, 30000); // keep "in ~x minutes" fresh
+  const onResize = () => drawTrack(); addEventListener('resize', onResize);
+  cleanup = () => { closed = true; try { ws.close(); } catch {} clearInterval(tick); clearInterval(payTimer); removeEventListener('resize', onResize); document.title = 'Food Delivery'; };
+}
+
+// ====================== order history ======================
+const STATUS_TAG = { AWAITING_PAYMENT: ['รอชำระเงิน', 'live'], PENDING_RESTAURANT: ['รอร้านยืนยัน', 'live'], SEARCHING: ['กำลังเตรียม', 'live'], OFFERED: ['กำลังเตรียม', 'live'],
+  ASSIGNED: ['ไรเดอร์กำลังไปร้าน', 'live'], PICKED_UP: ['กำลังมาส่ง', 'live'], DELIVERED: ['ส่งแล้ว', ''], CANCELLED: ['ยกเลิก', 'bad'], NO_RIDER: ['ไม่มีไรเดอร์', 'bad'] };
+async function viewOrders() {
+  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">ออเดอร์ของฉัน</h1></header><main class="screen" id="hist"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user) {
+    $('hist').innerHTML = `<div class="card" style="text-align:center"><p class="muted">เข้าสู่ระบบเพื่อดูออเดอร์และติดตามไรเดอร์</p><button class="btn btn-primary" id="histLogin">เข้าสู่ระบบ / สมัคร</button></div>`;
+    $('histLogin').addEventListener('click', async () => { if (await signIn()) viewOrders(); });
+    return;
+  }
+  const orders = await api('/api/me/orders').catch(() => []);
+  orders.forEach((o) => S.orderCache.set(o.id, o));
+  updateLiveBadge();
+  $('hist').innerHTML = orders.length ? orders.map((o) => {
+    const [label, cls] = o.status === 'DELIVERED' && !o.rated ? ['ให้คะแนน ★', 'live'] : STATUS_TAG[o.status] ?? [o.status, ''];
+    return `<button class="hist" data-go="#/o/${esc(o.id)}"><span class="grow"><b>${esc(o.restaurant ?? 'ร้านอาหาร')}</b>
+      <div class="muted small">${hhmm(o.createdAt)} · ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ · ${baht(o.subtotal + o.price.fee)}</div></span>
+      <span class="tag ${cls}">${label}</span></button>`;
+  }).join('') : `<div class="card" style="text-align:center"><p class="muted">ยังไม่มีออเดอร์</p><a class="btn btn-primary" href="#/">เลือกร้านอาหาร</a></div>`;
+  $('hist').style.cssText = 'display:flex; flex-direction:column; gap:10px';
+}
+function updateLiveBadge() {
+  const live = [...S.orderCache.values()].filter((o) => STATUS_TAG[o.status]?.[1] === 'live').length;
+  $('liveBadge').textContent = live; $('liveBadge').classList.toggle('hidden', !live);
+}
+
+function payMethod() { const v = document.querySelector('input[name=pay]:checked')?.value || 'promptpay'; store.set('payMethod', v); return v; }
+document.addEventListener('change', (e) => { if (e.target.name === 'pay') { payMethod(); const b = $('place'); if (b && S.checkoutQuote) b.textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + S.checkoutQuote.fee)}`; } });
+
+// ---------- account ----------
+const DEMO_HINT = 'ทดลองใช้: เบอร์ <code>0812345678</code> รหัส <code>demo1234</code> หรือสมัครใหม่ได้เลย';
+/** Show the login/sign-up sheet. Resolves true when signed in, false if dismissed. */
+async function signIn(subtitle) {
+  try {
+    const { user } = await AuthUI.require('customer', { signup: true, dismissable: true, subtitle, demo: DEMO_HINT });
+    S.user = user; toast(`สวัสดี คุณ${user.name}`); refreshBadge();
+    if (/^#?\/?$/.test(location.hash)) route();
+    return true;
+  } catch { return false; }
+}
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#account')) return;
+  if (!S.user) return signIn();
+  if (confirm(`ออกจากระบบบัญชี ${S.user.name} (${S.user.phone})?`)) {
+    await AuthUI.logout('customer'); S.user = null; S.orderCache.clear(); updateLiveBadge(); toast('ออกจากระบบแล้ว'); route();
+  }
+});
+async function refreshBadge() {
+  if (!S.user) return;
+  const orders = await api('/api/me/orders').catch(() => []);
+  orders.forEach((o) => S.orderCache.set(o.id, o)); updateLiveBadge();
+}
+
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
+AuthUI.me('customer').then((r) => { S.user = r?.user ?? null; refreshBadge(); route(); });
+</script>
+</body>
+</html>

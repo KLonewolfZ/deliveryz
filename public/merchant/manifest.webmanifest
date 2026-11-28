@@ -1,0 +1,12 @@
+{
+  "name": "แอปร้านอาหาร",
+  "short_name": "Restaurant",
+  "description": "รับออเดอร์และแจ้งอาหารพร้อม",
+  "start_url": "/merchant/",
+  "scope": "/merchant/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#00a651",
+  "lang": "th",
+  "icons": [{ "src": "/merchant/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispatch Ops</title>
+<style>
+  :root { --bg:#fff; --ink:#1d2127; --muted:#6b7280; --line:#e5e7eb; --accent:#00a651;
+          --offer:#f59e0b; --busy:#2563eb; --off:#9ca3af; --panel:#f8fafc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --ink:#e7eaee; --muted:#9aa3ad; --line:#2a3038; --panel:#171b21; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); display:flex; gap:16px; flex-wrap:wrap; align-items:baseline; }
+  h1 { font-size:17px; margin:0; }
+  .kpis { display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:14px; }
+  .kpis b { color:var(--ink); font-size:16px; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:0; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .mapwrap { position:relative; padding:12px 16px; }
+  canvas { width:100%; aspect-ratio: 1 / 1; max-height: 78vh; border:1px solid var(--line); border-radius:8px; background:var(--panel); cursor:crosshair; display:block; }
+  .hint { color:var(--muted); font-size:13px; margin-top:6px; }
+  .legend { display:flex; gap:12px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  aside { border-left:1px solid var(--line); padding:12px 16px; max-height: 90vh; overflow:auto; }
+  @media (max-width: 820px) { aside { border-left:0; border-top:1px solid var(--line); max-height:none; } }
+  h2 { font-size:14px; margin:4px 0 8px; color:var(--muted); font-weight:600; }
+  .order { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:13px; }
+  .order .top { display:flex; justify-content:space-between; gap:8px; }
+  .badge { font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid currentColor; white-space:nowrap; }
+  .PENDING_RESTAURANT,.SEARCHING,.OFFERED { color:var(--offer); } .ASSIGNED,.PICKED_UP { color:var(--busy); }
+  .DELIVERED { color:var(--accent); } .NO_RIDER,.CANCELLED { color:var(--off); }
+  .muted { color:var(--muted); }
+  #log { font: 12px/1.4 ui-monospace, monospace; color:var(--muted); white-space:pre-wrap; }
+  .pricing { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:14px; background:var(--panel); }
+  .seg { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 10px; }
+  .seg button { min-height:36px; padding:4px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+  .seg button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .fee { font-size:28px; font-weight:700; line-height:1.1; }
+  .mult { font-size:14px; font-weight:600; padding:1px 8px; border-radius:99px; background:var(--offer); color:#1d2127; vertical-align:middle; }
+  .mult.none { background:var(--line); color:var(--muted); }
+  table.brk { width:100%; font-size:13px; border-collapse:collapse; margin-top:6px; }
+  table.brk td { padding:2px 0; } table.brk td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  .opsbtn { min-height:36px; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+  .opsbtn.ok { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+</style>
+<script src="/shared/auth.js"></script>
+</head>
+<body>
+<header>
+  <h1>Dispatch Ops</h1>
+  <div class="kpis" id="kpis"></div>
+  <div style="margin-left:auto; display:flex; gap:10px; align-items:center; font-size:14px">
+    <span class="muted" id="adminName"></span><button class="opsbtn" id="logout">ออกจากระบบ</button></div>
+</header>
+<main>
+  <div class="mapwrap">
+    <canvas id="map" role="img" aria-label="แผนที่ไรเดอร์และออเดอร์แบบ realtime"></canvas>
+    <div class="hint">คลิกสองครั้งเพื่อสร้างออเดอร์เอง: ครั้งแรก = ร้าน (จุดรับ), ครั้งที่สอง = ลูกค้า (จุดส่ง)</div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--accent)"></span>ว่าง</span>
+      <span><span class="dot" style="background:var(--offer)"></span>กำลังเสนองาน</span>
+      <span><span class="dot" style="background:var(--busy)"></span>กำลังส่ง (สีเส้น = ชุดงาน, ตัวเลข = ลำดับจุดส่ง)</span>
+      <span>■ ร้าน &nbsp; ✕ ลูกค้า</span>
+    </div>
+  </div>
+  <aside>
+    <div id="pendingBox" class="hidden"><h2>ไรเดอร์รออนุมัติ <span id="pendingCount"></span></h2><div id="pending"></div></div>
+    <div id="moneyBox" class="hidden"><h2>การเงินที่ต้องจัดการ</h2><div id="money"></div></div>
+    <h2>ราคาค่าส่ง (surge pricing)</h2>
+    <div class="pricing">
+      <div class="muted" id="clock"></div>
+      <div style="font-size:13px; margin-top:6px">ช่วงเวลา</div>
+      <div class="seg" id="periodBtns">
+        <button data-period="">ตามเวลาจริง</button><button data-period="NORMAL">ปกติ</button>
+        <button data-period="RUSH">เร่งด่วน</button><button data-period="NIGHT">กลางคืน</button>
+      </div>
+      <div style="font-size:13px">สภาพอากาศ</div>
+      <div class="seg" id="weatherBtns">
+        <button data-weather="NONE">ไม่มีฝน</button><button data-weather="LIGHT_RAIN">ฝนตกเล็กน้อย</button>
+        <button data-weather="HEAVY_RAIN">ฝนตกหนัก</button>
+      </div>
+      <div class="muted" style="font-size:13px">ตัวอย่าง: ส่งจากสยาม ~3 กม. ตอนนี้</div>
+      <div><span class="fee" id="sampleFee">—</span> <span class="mult none" id="sampleMult">×1.00</span></div>
+      <table class="brk" id="sampleBrk"></table>
+    </div>
+    <h2>ออเดอร์ล่าสุด</h2>
+    <div id="orders"></div>
+    <h2>เหตุการณ์</h2>
+    <div id="log"></div>
+  </aside>
+</main>
+<script>
+const riders = new Map(), orders = new Map(), jobs = new Map();
+// Distinct route colours per active job (colour-blind-safe set).
+const JOB_COLORS = ['#2563eb', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#dc2626', '#0f766e'];
+const jobColor = (id) => JOB_COLORS[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % JOB_COLORS.length];
+const canvas = document.getElementById('map'), ctx = canvas.getContext('2d');
+// Fixed viewport around central Bangkok (matches the simulator).
+const VIEW = { minLat: 13.695, maxLat: 13.800, minLng: 100.480, maxLng: 100.590 };
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLORS = () => ({ AVAILABLE: css('--accent'), OFFERED: css('--offer'), BUSY: css('--busy'), OFFLINE: css('--off') });
+
+function resize() {
+  const r = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  canvas.width = r.width * dpr; canvas.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+const project = (p) => {
+  const r = canvas.getBoundingClientRect();
+  return [ (p.lng - VIEW.minLng) / (VIEW.maxLng - VIEW.minLng) * r.width,
+           (VIEW.maxLat - p.lat) / (VIEW.maxLat - VIEW.minLat) * r.height ];
+};
+const unproject = (x, y) => {
+  const r = canvas.getBoundingClientRect();
+  return { lng: VIEW.minLng + x / r.width * (VIEW.maxLng - VIEW.minLng),
+           lat: VIEW.maxLat - y / r.height * (VIEW.maxLat - VIEW.minLat) };
+};
+
+function draw() {
+  const r = canvas.getBoundingClientRect(), C = COLORS();
+  ctx.clearRect(0, 0, r.width, r.height);
+  ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+  for (let i = 1; i < 10; i++) {
+    ctx.beginPath(); ctx.moveTo(i * r.width / 10, 0); ctx.lineTo(i * r.width / 10, r.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * r.height / 10); ctx.lineTo(r.width, i * r.height / 10); ctx.stroke();
+  }
+  const OPEN = (o) => !['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status);
+  // Active jobs: one coloured route per rider: rider -> restaurant (if not collected) -> drops in order.
+  for (const j of jobs.values()) {
+    if (j.status !== 'ACTIVE') continue;
+    const rider = riders.get(j.riderId);
+    const open = j.orderIds.map((id) => orders.get(id)).filter((o) => o && OPEN(o));
+    if (!rider || rider.lat == null || open.length === 0) continue;
+    const pts = [rider, ...(open.some((o) => o.status === 'ASSIGNED') ? [j.pickup] : []), ...open.map((o) => o.dropoff)];
+    ctx.strokeStyle = jobColor(j.id); ctx.lineWidth = 2.5; ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = project(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
+    ctx.lineWidth = 1;
+    open.forEach((o, i) => { const [x, y] = project(o.dropoff); ctx.fillStyle = jobColor(j.id);
+      ctx.font = 'bold 11px system-ui'; ctx.fillText(String(i + 1), x + 6, y - 6); });
+  }
+  for (const o of orders.values()) {
+    if (!OPEN(o)) continue;
+    const [px, py] = project(o.pickup), [dx, dy] = project(o.dropoff);
+    if (!o.riderId) {
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = css('--muted');
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(dx, dy); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.fillStyle = css('--ink'); ctx.fillRect(px - 4, py - 4, 8, 8);
+    ctx.strokeStyle = css('--ink'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(dx - 4, dy - 4); ctx.lineTo(dx + 4, dy + 4); ctx.moveTo(dx + 4, dy - 4); ctx.lineTo(dx - 4, dy + 4); ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+  for (const rd of riders.values()) {
+    if (rd.status === 'OFFLINE' || rd.lat == null) continue;
+    const [x, y] = project(rd);
+    ctx.fillStyle = rd.status === 'BUSY' && rd.jobId ? jobColor(rd.jobId) : C[rd.status];
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+    if (rd.status === 'BUSY') { ctx.strokeStyle = css('--bg'); ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1; }
+  }
+  if (pendingPickup) { const [x, y] = project(pendingPickup); ctx.strokeStyle = C.OFFERED; ctx.strokeRect(x - 6, y - 6, 12, 12); }
+}
+
+const STATUS_TH = { AWAITING_PAYMENT: 'รอชำระเงิน', PENDING_RESTAURANT: 'รอร้านรับ', SEARCHING: 'หาไรเดอร์', OFFERED: 'รอไรเดอร์ตอบ', ASSIGNED: 'ไปรับอาหาร', PICKED_UP: 'กำลังไปส่ง',
+                    DELIVERED: 'ส่งแล้ว', NO_RIDER: 'ไม่มีไรเดอร์', CANCELLED: 'ยกเลิก' };
+function renderPanel() {
+  const list = [...orders.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 25);
+  document.getElementById('orders').innerHTML = list.map((o) => `
+    <div class="order"><div class="top"><b>#${o.id}</b><span class="badge ${o.status}">${STATUS_TH[o.status]}</span></div>
+    <div>${o.restaurant ?? 'ร้านที่เลือกเอง'}${o.price ? ` · <b>฿${o.price.fee}</b>${o.price.multiplier > 1 ? ` <span class="badge" style="color:var(--offer)">×${o.price.multiplier.toFixed(2)}</span>` : ''} · ไรเดอร์ได้ ฿${o.price.riderPay}` : ''}</div>
+    ${(() => { const j = o.jobId && jobs.get(o.jobId); if (!j || j.orderIds.length < 2) return '';
+        return `<div style="color:${jobColor(j.id)}">ชุดงาน ${j.id} · ${j.orderIds.length} ออเดอร์ · จุดส่งที่ ${j.orderIds.indexOf(o.id) + 1}${o.stopsBefore ? ' (ส่งคนอื่นก่อน ' + o.stopsBefore + ' จุด)' : ''}</div>`; })()}
+    <div class="muted">${o.riderId ? 'ไรเดอร์ ' + o.riderId : o.offer ? 'เสนอให้ ' + o.offer.riderId : '—'}
+    ${o.etaMin != null && o.status !== 'DELIVERED' ? ' · ETA ' + o.etaMin + ' นาที' : ''}
+    · ถูกปฏิเสธ ${o.history.filter((h) => h.event === 'OFFER_REJECTED').length} ครั้ง</div></div>`).join('');
+  const rs = [...riders.values()], os = [...orders.values()];
+  const count = (arr, f) => arr.filter(f).length;
+  const done = os.filter((o) => o.status === 'DELIVERED');
+  const assignTimes = os.map((o) => { const a = o.history.find((h) => h.event === 'ASSIGNED'); return a ? (a.at - o.createdAt) / 1000 : null; }).filter((x) => x != null);
+  const avg = assignTimes.length ? (assignTimes.reduce((a, b) => a + b, 0) / assignTimes.length).toFixed(1) : '—';
+  document.getElementById('kpis').innerHTML = `
+    <span>ไรเดอร์ว่าง <b>${count(rs, (r) => r.status === 'AVAILABLE')}</b></span>
+    <span>กำลังส่ง <b>${count(rs, (r) => r.status === 'BUSY')}</b></span>
+    <span>ออเดอร์ค้าง <b>${count(os, (o) => ['SEARCHING', 'OFFERED'].includes(o.status))}</b></span>
+    <span>ส่งแล้ว <b>${done.length}</b></span>
+    <span>ออเดอร์ต่อรอบ <b>${(() => { const d = [...jobs.values()].filter((j) => j.status === 'DONE');
+        return d.length ? (d.reduce((a, j) => a + j.orderIds.length, 0) / d.length).toFixed(2) : '—'; })()}</b></span>
+    <span>เวลาหาไรเดอร์เฉลี่ย <b>${avg} วิ</b></span>
+    <span>ค่าส่งเฉลี่ย 10 ออเดอร์ล่าสุด <b>${(() => { const r = os.filter((o) => o.price).sort((a, b) => b.createdAt - a.createdAt).slice(0, 10);
+        return r.length ? '฿' + Math.round(r.reduce((a, o) => a + o.price.fee, 0) / r.length) : '—'; })()}</b></span>`;
+}
+const logEl = document.getElementById('log');
+function log(line) { logEl.textContent = new Date().toLocaleTimeString() + '  ' + line + '\n' + logEl.textContent.slice(0, 4000); }
+
+let pendingPickup = null;
+canvas.addEventListener('click', async (e) => {
+  const r = canvas.getBoundingClientRect(), p = unproject(e.clientX - r.left, e.clientY - r.top);
+  if (!pendingPickup) { pendingPickup = p; return; }
+  const body = { pickup: pendingPickup, dropoff: p }; pendingPickup = null;
+  const res = await fetch('/api/admin/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const o = await res.json(); log('สร้างออเดอร์ #' + o.id + ' จากแผนที่');
+});
+
+// ---------- surge pricing controls ----------
+const FACTOR_TH = { time: 'ช่วงเวลา', weather: 'สภาพอากาศ', demand: 'ดีมานด์' };
+function pressed(groupId, attr, value) {
+  for (const b of document.querySelectorAll(`#${groupId} button`)) b.setAttribute('aria-pressed', String(b.dataset[attr] === value));
+}
+function showPricing(st) {
+  document.getElementById('clock').textContent = `เวลากรุงเทพ ${st.localTime} · ${st.period.label}${st.period.overridden ? ' (ตั้งเอง)' : ''} · ${st.weather.label}`;
+  pressed('periodBtns', 'period', st.period.overridden ? st.period.id : '');
+  pressed('weatherBtns', 'weather', st.weather.id);
+}
+async function setPricing(body) {
+  const st = await (await fetch('/api/pricing', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  showPricing(st); refreshSample();
+}
+document.getElementById('periodBtns').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPricing({ period: b.dataset.period || null }); });
+document.getElementById('weatherBtns').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPricing({ weather: b.dataset.weather }); });
+async function refreshSample() {
+  try {
+    const q = await (await fetch('/api/quote', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pickup: { lat: 13.7466, lng: 100.5347 }, dropoff: { lat: 13.7300, lng: 100.5530 } }) })).json();
+    document.getElementById('sampleFee').textContent = '฿' + q.fee;
+    const m = document.getElementById('sampleMult');
+    m.textContent = '×' + q.multiplier.toFixed(2) + (q.capped ? ' (เพดาน)' : ''); m.className = 'mult' + (q.multiplier > 1 ? '' : ' none');
+    const f = q.factors;
+    document.getElementById('sampleBrk').innerHTML = `
+      <tr><td>ค่าส่งปกติ (${q.roadKm} กม.)</td><td>฿${q.normalFee.toFixed(2)}</td></tr>
+      <tr><td>${FACTOR_TH.time}: ${f.time.label}</td><td>×${f.time.multiplier.toFixed(2)}</td></tr>
+      <tr><td>${FACTOR_TH.weather}: ${f.weather.label}</td><td>×${f.weather.multiplier.toFixed(2)}</td></tr>
+      <tr><td>${FACTOR_TH.demand}: ${f.demand.label} (${f.demand.waitingOrders} ออเดอร์ / ${f.demand.freeRiders} ไรเดอร์ว่าง)</td><td>×${f.demand.multiplier.toFixed(2)}</td></tr>
+      <tr><td>ไรเดอร์ได้ / แพลตฟอร์มได้</td><td>฿${q.riderPay} / ฿${q.platformTake}</td></tr>`;
+  } catch {}
+}
+fetch('/api/pricing').then((r) => r.json()).then(showPricing);
+setInterval(() => { refreshSample(); fetch('/api/pricing').then((r) => r.json()).then(showPricing).catch(() => {}); }, 2000);
+refreshSample();
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=ops`);
+  ws.onmessage = (ev) => {
+    const { type, data } = JSON.parse(ev.data);
+    if (type === 'snapshot') { data.riders.forEach((r) => riders.set(r.id, r)); data.orders.forEach((o) => orders.set(o.id, o)); data.jobs.forEach((j) => jobs.set(j.id, j)); }
+    else if (type === 'job:update') { if (data.status === 'DISSOLVED') jobs.delete(data.id); else jobs.set(data.id, data);
+      if (data.status === 'ACTIVE' && data.orderIds.length > 1) log(`${data.riderId} รับชุดงาน ${data.orderIds.length} ออเดอร์จาก ${data.restaurant ?? 'ร้าน'}`); }
+    else if (type === 'rider:update') riders.set(data.id, { ...riders.get(data.id), ...data });
+    else if (type === 'order:update') { orders.set(data.id, data); if (['ASSIGNED', 'DELIVERED', 'NO_RIDER'].includes(data.status)) log(`#${data.id} → ${STATUS_TH[data.status]}${data.riderId ? ' (' + data.riderId + ')' : ''}`); }
+    else if (type === 'tracking') {
+      const r = riders.get(data.riderId); if (r) Object.assign(r, { lat: data.lat, lng: data.lng });
+      const o = orders.get(data.orderId); if (o) { o.etaMin = data.etaMin; o.stopsBefore = data.stopsBefore; }
+    }
+    else if (type === 'pricing') showPricing(data);
+    else if (type === 'rider:account') loadPending();
+    else if (type === 'payment') loadMoney();
+    else if (type === 'offer:closed') log(`${data.riderId} ${data.reason === 'timeout' ? 'ไม่ตอบ' : 'ปฏิเสธ'} ชุดงาน ${data.jobId}`);
+  };
+  ws.onclose = (e) => { if (e.code === 4401) return location.reload(); setTimeout(connect, 1000); };
+}
+// ---------- rider approvals ----------
+const escH = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function loadPending() {
+  try {
+    const list = await (await fetch('/api/admin/riders?status=pending')).json();
+    document.getElementById('pendingBox').classList.toggle('hidden', !list.length);
+    document.getElementById('pendingCount').textContent = list.length ? `(${list.length})` : '';
+    document.getElementById('pending').innerHTML = list.map((u) => `<div class="order"><div class="top"><b>${escH(u.name)}</b><span class="muted">${escH(u.riderCode)}</span></div>
+      <div class="muted">${escH(u.phone)} · ทะเบียน ${escH(u.vehiclePlate)} · สมัคร ${new Date(u.createdAt).toLocaleString('th-TH')}</div>
+      <div style="display:flex; gap:6px; margin-top:6px"><button class="opsbtn ok" data-approve="${escH(u.id)}">อนุมัติ</button><button class="opsbtn" data-reject="${escH(u.id)}">ไม่อนุมัติ</button></div></div>`).join('');
+  } catch {}
+}
+document.getElementById('pending').addEventListener('click', async (e) => {
+  const a = e.target.closest('[data-approve]'), r = e.target.closest('[data-reject]');
+  if (!a && !r) return;
+  if (r && !confirm('ไม่อนุมัติไรเดอร์คนนี้?')) return;
+  await fetch(`/api/admin/riders/${(a || r).dataset.approve || (a || r).dataset.reject}/${a ? 'approve' : 'reject'}`, { method: 'POST' });
+  log(a ? 'อนุมัติไรเดอร์ใหม่แล้ว' : 'ไม่อนุมัติไรเดอร์'); loadPending();
+});
+document.getElementById('logout').addEventListener('click', async () => { await AuthUI.logout('admin'); location.reload(); });
+
+// ---------- payments: confirm transfers seen in the bank, record refunds paid back ----------
+const bahtH = (n) => `฿${Number(n).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
+async function loadMoney() {
+  try {
+    const [waiting, refunds] = await Promise.all(['PENDING', 'REFUND_PENDING'].map((st) => fetch(`/api/admin/payments?status=${st}`).then((r) => r.json())));
+    document.getElementById('moneyBox').classList.toggle('hidden', !waiting.length && !refunds.length);
+    const REASON = { customer_cancelled: 'ลูกค้ายกเลิก', no_rider: 'หาไรเดอร์ไม่ได้', payment_expired: 'โอนหลังหมดเวลา', sold_out: 'ร้านของหมด', too_busy: 'ร้านยุ่ง', closing: 'ร้านใกล้ปิด', restaurant_timeout: 'ร้านไม่รับทันเวลา' };
+    document.getElementById('money').innerHTML =
+      refunds.map((p) => `<div class="order"><div class="top"><b>ต้องคืนเงิน ${bahtH(p.amount)}</b><span class="badge" style="color:var(--offer)">คืนเงิน</span></div>
+        <div class="muted">ออเดอร์ #${escH(p.orderId)} · อ้างอิง ${escH(p.ref)} · ${escH(REASON[p.refundReason] ?? p.refundReason ?? '')}</div>
+        <div style="margin-top:6px"><button class="opsbtn ok" data-refunded="${escH(p.id)}">โอนคืนแล้ว</button></div></div>`).join('') +
+      waiting.map((p) => `<div class="order"><div class="top"><b>รอรับเงิน ${bahtH(p.amount)}</b><span class="muted">${new Date(p.expiresAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} หมดเวลา</span></div>
+        <div class="muted">ออเดอร์ #${escH(p.orderId)} · อ้างอิง ${escH(p.ref)}</div>
+        <div style="margin-top:6px"><button class="opsbtn" data-confirm="${escH(p.id)}" data-amount="${p.amount}">ยืนยันว่าเงินเข้าแล้ว</button></div></div>`).join('');
+  } catch {}
+}
+document.getElementById('money').addEventListener('click', async (e) => {
+  const c = e.target.closest('[data-confirm]'), r = e.target.closest('[data-refunded]');
+  if (c) {
+    if (!confirm(`ตรวจในบัญชีธนาคารแล้วว่ามีเงินเข้า ${bahtH(c.dataset.amount)} จริง?`)) return;
+    const res = await fetch(`/api/admin/payments/${c.dataset.confirm}/confirm`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount: Number(c.dataset.amount) }) });
+    log(res.ok ? 'ยืนยันรับเงินแล้ว ส่งออเดอร์ให้ร้าน' : 'ยืนยันไม่สำเร็จ');
+  } else if (r) {
+    const note = prompt('บันทึกการโอนคืน (เช่น เวลาและธนาคาร)', '');
+    if (note === null) return;
+    await fetch(`/api/admin/payments/${r.dataset.refunded}/refunded`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note }) });
+    log('บันทึกการคืนเงินแล้ว');
+  }
+  loadMoney();
+});
+
+// ---------- start (admins only) ----------
+(async () => {
+  const me = (await AuthUI.me('admin')) || (await AuthUI.require('admin', { title: 'ศูนย์ควบคุม (Ops)',
+    subtitle: 'สำหรับผู้ดูแลระบบเท่านั้น', demo: 'รหัสผ่านแอดมินแสดงในหน้าต่าง terminal ตอนเปิดเซิร์ฟเวอร์ครั้งแรก (หรือกำหนดเองด้วย ADMIN_PASSWORD)' }));
+  document.getElementById('adminName').textContent = me.user.name;
+  // Idle riders don't produce tracking events; refresh positions from the snapshot.
+  setInterval(async () => { try { const s = await (await fetch('/api/state')).json(); s.riders.forEach((r) => riders.set(r.id, r)); } catch {} }, 1000);
+  loadPending(); setInterval(loadPending, 15000);
+  loadMoney(); setInterval(loadMoney, 15000);
+  resize(); connect();
+})();
+addEventListener('resize', resize);
+setInterval(renderPanel, 500);
+(function loop() { draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
