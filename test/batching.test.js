@@ -134,3 +134,20 @@ test('cancelling one order of an active batch keeps the rider on the rest', () =
   assert.equal(d.riders.get('A').status, 'AVAILABLE');
   d.shutdown();
 });
+
+test('a rider who declined one order still gets new orders from the same restaurant', () => {
+  const d = new Dispatcher({ batchWindowMs: 60_000, offerTimeoutMs: 60_000 });
+  d.updateRiderLocation('only', 13.7470, 100.5350); // the only rider nearby
+  const a = d.createOrder({ pickup: SHOP, dropoff: N1, restaurant: 'busy' });
+  const [jobA] = d.flush();
+  d.declineOffer('only', jobA.id); // "no" to order A
+  const b = d.createOrder({ pickup: SHOP, dropoff: N2, restaurant: 'busy' }); // same restaurant, same direction
+  const offers = [];
+  d.on('offer', (o) => offers.push(o));
+  d.flush();
+  assert.equal(offers.length, 1, 'B is offered');
+  assert.deepEqual(offers[0].job.orderIds, [b.id], 'B alone, not batched with the declined A');
+  assert.equal(offers[0].riderId, 'only');
+  assert.equal(d.orders.get(a.id).status, 'SEARCHING', 'A still waits for someone else');
+  d.shutdown();
+});

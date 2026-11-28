@@ -122,6 +122,15 @@
   .ledger .amt { font-weight:800; }
   .ledger .amt.in { color:var(--accent); }
   .radio:has(input:disabled) { opacity:.6; }
+  .sendbtn { margin-top:12px; background:rgba(255,255,255,.18); color:#fff; border:1px solid rgba(255,255,255,.45); min-height:44px; text-decoration:none; }
+  .whocard { display:flex; gap:12px; align-items:center; }
+  .amtinput { display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:12px; padding:0 12px; background:var(--card); }
+  .amtinput span { font-size:26px; font-weight:800; color:var(--muted); }
+  .amtinput input { border:0; font-size:32px; font-weight:800; padding:8px 0; width:100%; background:transparent; outline:none; }
+  .sendErr { background:var(--warn-soft); border-radius:10px; padding:8px 10px; font-size:14px; margin-top:10px; }
+  .scamwarn { background:#fdecea; color:#8a1c14; border-radius:14px; padding:12px; font-size:14px; }
+  .receipt { text-align:center; }
+  .okmark { width:56px; height:56px; border-radius:50%; background:var(--accent); color:#fff; font-size:30px; font-weight:800; display:grid; place-items:center; margin:0 auto 6px; }
   .ppbadge { font-size:11px; font-weight:800; color:#fff; background:#113566; border-radius:6px; padding:3px 7px; letter-spacing:.3px; }
   .radio { align-items:flex-start; padding:12px; }
   .radio input { margin-top:3px; }
@@ -198,7 +207,11 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const baht = (n) => `฿${Math.round(n).toLocaleString('th-TH')}`;
+// Whole baht stay whole (฿189); amounts with satang always show both decimals (฿120.50). Never round money away.
+const baht = (n) => {
+  const v = Math.round(Number(n) * 100) / 100;
+  return `฿${Number.isInteger(v) ? v.toLocaleString('th-TH') : v.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
 const toRad = (d) => d * Math.PI / 180;
 function km(a, b) {
   const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
@@ -218,7 +231,10 @@ function toast(msg, ms = 3200) {
   $('toastText').textContent = msg;
   // Never cover a QR the customer is about to scan: show the message at the top instead.
   $('toast').classList.toggle('at-top', !!document.querySelector('.paycard'));
-  $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms); }
+  $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), ms);
+  toastAt = Date.now();
+}
+let toastAt = 0;
 const ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
 const ICON_USER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
 const ICON_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
@@ -273,10 +289,15 @@ const routes = [
   [/^#\/orders$/, viewOrders],
   [/^#\/wallet$/, viewWallet],
   [/^#\/wallet\/topup\/(top_[\w-]+)$/, viewTopup],
+  [/^#\/wallet\/send$/, viewSend],
+  [/^#\/wallet\/transfer\/(trf_[\w-]+)$/, viewReceipt],
 ];
 let cleanup = null;
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
+  // An old message should not follow the customer onto the next screen (e.g. over a password field);
+  // one shown by the very tap that caused this navigation stays.
+  if (Date.now() - toastAt > 800) $('toast').classList.add('hidden');
   const h = location.hash || '#/';
   $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/|wallet)/.test(h) ? 'false' : 'page');
   $('tabWallet').setAttribute('aria-current', /^#\/wallet/.test(h) ? 'page' : 'false');
@@ -777,7 +798,7 @@ async function viewOrder(id) {
 const STATUS_TAG = { AWAITING_PAYMENT: ['รอชำระเงิน', 'live'], PENDING_RESTAURANT: ['รอร้านยืนยัน', 'live'], SEARCHING: ['กำลังเตรียม', 'live'], OFFERED: ['กำลังเตรียม', 'live'],
   ASSIGNED: ['ไรเดอร์กำลังไปร้าน', 'live'], PICKED_UP: ['กำลังมาส่ง', 'live'], DELIVERED: ['ส่งแล้ว', ''], CANCELLED: ['ยกเลิก', 'bad'], NO_RIDER: ['ไม่มีไรเดอร์', 'bad'] };
 // ====================== wallet ======================
-const ENTRY_TH = { topup: 'เติมเงินพร้อมเพย์', order_payment: 'ชำระค่าอาหาร', refund: 'คืนเงิน' };
+const ENTRY_TH = { topup: 'เติมเงินพร้อมเพย์', order_payment: 'ชำระค่าอาหาร', refund: 'คืนเงิน', transfer_out: 'โอนเงินออก', transfer_in: 'รับเงินโอน' };
 async function viewWallet() {
   $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">กระเป๋าเงิน</h1></header><main class="screen" id="wal"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user) {
@@ -792,7 +813,8 @@ async function viewWallet() {
   const presets = [100, 300, 500, 1000].filter((a) => a >= w.limits.minTopup && a <= Math.min(w.limits.maxTopup, room));
   $('wal').innerHTML = `
     <div class="card walletcard"><div class="small" style="opacity:.85">ยอดเงินคงเหลือ</div><div class="walbal num">${baht(w.balance)}</div>
-      <div class="small" style="opacity:.85">ใช้จ่ายค่าอาหารได้ทันที · เงินคืนเข้ามาที่นี่อัตโนมัติ</div></div>
+      <div class="small" style="opacity:.85">ใช้จ่ายค่าอาหารได้ทันที · เงินคืนเข้ามาที่นี่อัตโนมัติ</div>
+      <a class="btn sendbtn" href="#/wallet/send">โอนเงินให้เพื่อน</a></div>
     ${w.pendingTopups.length ? `<a class="card" href="#/wallet/topup/${esc(w.pendingTopups[0].id)}" style="text-decoration:none">มี QR เติมเงิน ${baht(w.pendingTopups[0].amount)} ที่ยังไม่ได้จ่าย · <b style="color:var(--accent)">เปิด QR</b></a>` : ''}
     <div class="card"><h2>เติมเงินด้วยพร้อมเพย์</h2>
       ${room < w.limits.minTopup ? `<div class="muted">ยอดเงินเต็มวงเงินสูงสุด ${baht(w.limits.maxBalance)} แล้ว</div>` : `
@@ -801,7 +823,7 @@ async function viewWallet() {
         <button class="btn btn-primary" id="topGo">เติมเงิน</button></div>
       <div class="muted small" style="margin-top:6px">ครั้งละ ${baht(w.limits.minTopup)}–${baht(w.limits.maxTopup)} · ยอดรวมในกระเป๋าไม่เกิน ${baht(w.limits.maxBalance)}</div>`}</div>
     <div class="card"><h2>รายการล่าสุด</h2>${w.entries.length ? `<ul class="ledger">${w.entries.map((e) => `<li>
-      <span class="grow"><b>${esc(ENTRY_TH[e.type] ?? e.type)}</b><div class="muted small">${new Date(e.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.note ? ' · ' + esc(e.note) : ''}</div></span>
+      <span class="grow"><b>${e.type.startsWith('transfer') ? `<a href="#/wallet/transfer/${esc(e.ref)}" style="color:inherit">${esc(ENTRY_TH[e.type])}</a>` : esc(ENTRY_TH[e.type] ?? e.type)}</b><div class="muted small">${new Date(e.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${e.note ? ' · ' + esc(e.note) : ''}</div></span>
       <span class="num amt ${e.amount > 0 ? 'in' : ''}">${e.amount > 0 ? '+' : '−'}${baht(Math.abs(e.amount))}</span></li>`).join('')}</ul>` : '<div class="muted">ยังไม่มีรายการ</div>'}</div>`;
   const start = async (amount) => {
     try { const t = await api('/api/wallet/topups', { amount }); go(`#/wallet/topup/${t.id}`); }
@@ -812,6 +834,103 @@ async function viewWallet() {
     if (e.target.id === 'topGo') { const v = Number(String($('topAmt').value).replace(/[^\d.]/g, '')); if (!v) return toast('ใส่จำนวนเงินที่ต้องการเติม'); start(v); }
   });
 }
+// ---------- send money to another customer's wallet ----------
+const SEND_ERR = {
+  'wrong password': 'รหัสผ่านไม่ถูกต้อง', 'too many attempts, try again later': 'ใส่รหัสผิดหลายครั้ง ระงับการโอนชั่วคราว 10 นาที',
+  'insufficient wallet balance': 'ยอดในกระเป๋าเงินไม่พอ', 'recipient wallet is full': 'กระเป๋าเงินผู้รับเต็มวงเงินแล้ว โอนจำนวนนี้ไม่ได้',
+  'cannot transfer to yourself': 'โอนให้ตัวเองไม่ได้', 'no customer with this phone number': 'ไม่พบผู้ใช้อิ่มไวที่ใช้เบอร์นี้',
+  'too many lookups, try again later': 'ค้นหาเบอร์บ่อยเกินไป รอสักครู่แล้วลองใหม่', 'daily transfer count reached': 'โอนครบจำนวนครั้งของวันนี้แล้ว',
+};
+const sendErr = (err) => SEND_ERR[err.message] || (/^daily transfer limit/.test(err.message) ? 'เกินวงเงินโอนต่อวัน' : /^transfer must be/.test(err.message) ? 'จำนวนเงินไม่อยู่ในช่วงที่โอนได้' : 'โอนไม่สำเร็จ ลองใหม่อีกครั้ง');
+async function viewSend() {
+  $('root').innerHTML = `${topbar('โอนเงิน', '#/wallet')}<main class="screen" id="send"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user && !(await signIn())) return go('#/');
+  const w = await api('/api/wallet').catch(() => null);
+  if (!w) { $('send').innerHTML = '<div class="muted">โหลดกระเป๋าเงินไม่ได้</div>'; return; }
+  const L = w.limits, leftToday = Math.max(0, L.dailyTransfer - w.sentToday.total);
+  const st = { step: 'who', phone: '', who: null, amount: '', note: '', err: '', key: crypto.randomUUID?.() || String(Date.now()) + Math.random() };
+  const render = () => {
+    const err = st.err ? `<div class="sendErr" role="alert">${esc(st.err)}</div>` : '';
+    if (st.step === 'who') {
+      $('send').innerHTML = `<div class="card"><h2>โอนให้ใคร</h2>
+        <label class="small muted">เบอร์มือถือของผู้รับ (ต้องเป็นสมาชิกอิ่มไว)<input type="tel" inputmode="tel" id="sPhone" placeholder="08x xxx xxxx" value="${esc(st.phone)}"></label>
+        ${err}<button class="btn btn-primary btn-block" id="sFind" style="margin-top:10px">ถัดไป</button></div>
+        <div class="card small muted">โอนได้ครั้งละ ${baht(L.minTransfer)}–${baht(L.maxTransfer)} · วันนี้โอนได้อีก ${baht(leftToday)} · คงเหลือ ${baht(w.balance)}</div>`;
+      $('sPhone').focus();
+    } else if (st.step === 'amount') {
+      const max = Math.min(L.maxTransfer, leftToday, w.balance);
+      $('send').innerHTML = `<div class="card whocard"><span class="avatar">${esc([...st.who.name][0])}</span><div class="grow"><b>${esc(st.who.name)}</b><div class="muted small">${esc(st.who.phone)}</div></div>
+          <button class="btn btn-ghost" id="sChange" style="min-height:40px">เปลี่ยน</button></div>
+        <div class="card"><h2>จำนวนเงิน</h2>
+          <div class="amtinput"><span>฿</span><input type="text" inputmode="decimal" id="sAmt" placeholder="0" value="${esc(st.amount)}"></div>
+          <div class="amts" style="margin-top:10px">${[50, 100, 200, 500].filter((a) => a <= max).map((a) => `<button class="btn btn-ghost" data-amt="${a}">${baht(a)}</button>`).join('')}</div>
+          <div class="muted small" style="margin-top:6px">โอนได้สูงสุด ${baht(max)} (คงเหลือ ${baht(w.balance)})</div>
+          <label class="small muted" style="display:block; margin-top:10px">บันทึกช่วยจำ (ไม่บังคับ)<input type="text" id="sNote" maxlength="50" placeholder="เช่น ค่าข้าวเที่ยง" value="${esc(st.note)}"></label>
+          ${err}<button class="btn btn-primary btn-block" id="sReview" style="margin-top:10px">ตรวจสอบ</button></div>`;
+    } else if (st.step === 'confirm') {
+      $('send').innerHTML = `<div class="card"><h2>ยืนยันการโอน</h2><div class="lines">
+          <div class="between"><span class="muted">ถึง</span><b>${esc(st.who.name)}</b></div>
+          <div class="between"><span class="muted">เบอร์</span><span>${esc(st.who.phone)}</span></div>
+          ${st.note ? `<div class="between"><span class="muted">บันทึก</span><span>${esc(st.note)}</span></div>` : ''}
+          <div class="between total"><span>จำนวน</span><span class="num">${baht(Number(st.amount))}</span></div></div></div>
+        <div class="scamwarn"><b>ตรวจชื่อผู้รับให้ถูกต้อง โอนแล้วยกเลิกไม่ได้</b><br>ถ้ามีคนอ้างเป็นเจ้าหน้าที่ ตำรวจ หรือร้านค้าให้คุณโอนเงินหรือขอรหัสผ่าน อย่าโอน ทีมงานอิ่มไวไม่เคยขอรหัสผ่านของคุณ</div>
+        <div class="card"><label class="small muted">ใส่รหัสผ่านเพื่อยืนยัน<input type="password" id="sPw" autocomplete="current-password"></label>
+          ${err}<button class="btn btn-primary btn-block" id="sGo" style="margin-top:10px">ยืนยันโอน ${baht(Number(st.amount))}</button>
+          <button class="btn btn-ghost btn-block" id="sBack" style="margin-top:8px">แก้ไข</button></div>`;
+      $('sPw').focus();
+    }
+  };
+  render();
+  $('send').addEventListener('click', async (e) => {
+    const t = e.target;
+    if (t.id === 'sFind') {
+      st.phone = $('sPhone').value.trim(); st.err = '';
+      t.disabled = true;
+      try { st.who = await api('/api/wallet/recipient', { phone: st.phone }); st.step = 'amount'; }
+      catch (err) { st.err = err.status === 400 && err.message !== 'cannot transfer to yourself' ? 'กรอกเบอร์มือถือ 10 หลัก' : sendErr(err); }
+      render();
+    } else if (t.id === 'sChange') { st.step = 'who'; st.err = ''; render(); }
+    else if (t.dataset.amt) { $('sAmt').value = t.dataset.amt; }
+    else if (t.id === 'sReview') {
+      const a = Number(String($('sAmt').value).replace(/[^\d.]/g, ''));
+      st.amount = String(Math.round(a * 100) / 100); st.note = $('sNote').value.trim(); st.err = '';
+      if (!a || a < L.minTransfer) st.err = `โอนได้ตั้งแต่ ${baht(L.minTransfer)}`;
+      else if (a > w.balance) st.err = 'ยอดในกระเป๋าเงินไม่พอ';
+      else if (a > L.maxTransfer) st.err = `โอนได้ครั้งละไม่เกิน ${baht(L.maxTransfer)}`;
+      else if (a > leftToday) st.err = `วันนี้โอนได้อีก ${baht(leftToday)}`;
+      else st.step = 'confirm';
+      render();
+    } else if (t.id === 'sBack') { st.step = 'amount'; st.err = ''; render(); }
+    else if (t.id === 'sGo') {
+      const pw = $('sPw').value; if (!pw) { st.err = 'ใส่รหัสผ่านเพื่อยืนยัน'; return render(); }
+      t.disabled = true; t.textContent = 'กำลังโอน…';
+      try {
+        const r = await api('/api/wallet/transfers', { phone: st.phone, amount: Number(st.amount), note: st.note || undefined, password: pw, idempotencyKey: st.key });
+        try { navigator.vibrate?.([60, 40, 60]); } catch {}
+        go(`#/wallet/transfer/${r.id}`);
+      } catch (err) { st.err = sendErr(err); render(); }
+    }
+  });
+  $('send').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const b = $('sFind') || $('sReview') || $('sGo'); b?.click(); } });
+}
+async function viewReceipt(id) {
+  $('root').innerHTML = `${topbar('รายละเอียดการโอน', '#/wallet')}<main class="screen" id="rcpt"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user && !(await signIn())) return go('#/');
+  let r;
+  try { r = await api(`/api/wallet/transfers/${id}`); } catch { $('rcpt').innerHTML = '<div class="muted">ไม่พบรายการนี้</div>'; return; }
+  const out = r.direction === 'out';
+  $('rcpt').innerHTML = `<div class="card receipt"><div class="okmark" aria-hidden="true">✓</div>
+      <h2>${out ? 'โอนเงินสำเร็จ' : 'ได้รับเงินโอน'}</h2><div class="payamt num">${baht(r.amount)}</div>
+      <div class="lines" style="margin-top:12px; text-align:left">
+        <div class="between"><span class="muted">${out ? 'ถึง' : 'จาก'}</span><b>${esc(r.counterparty?.name ?? '-')}</b></div>
+        <div class="between"><span class="muted">เบอร์</span><span>${esc(r.counterparty?.phone ?? '-')}</span></div>
+        ${r.note ? `<div class="between"><span class="muted">บันทึก</span><span>${esc(r.note)}</span></div>` : ''}
+        <div class="between"><span class="muted">เวลา</span><span>${new Date(r.createdAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}</span></div>
+        <div class="between"><span class="muted">เลขที่รายการ</span><span class="small num">${esc(r.id)}</span></div></div></div>
+    <a class="btn btn-primary btn-block" href="#/wallet">กลับไปกระเป๋าเงิน</a>
+    ${out ? '<a class="btn btn-ghost btn-block" href="#/wallet/send">โอนอีกครั้ง</a>' : ''}`;
+}
+
 async function viewTopup(id) {
   $('root').innerHTML = `${topbar('เติมเงิน', '#/wallet')}<main class="screen" id="top"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user && !(await signIn())) return go('#/');

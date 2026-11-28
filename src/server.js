@@ -21,6 +21,9 @@
 //   GET  /api/wallet                balance, limits, last 50 entries
 //   POST /api/wallet/topups         { amount } -> PromptPay QR that credits the wallet once paid
 //   GET  /api/wallet/topups/:id[/qr.png] · POST /api/wallet/topups/:id/simulate-paid (demo)
+//   POST /api/wallet/recipient      { phone } -> masked name, to confirm before sending (rate limited)
+//   POST /api/wallet/transfers      { phone, amount, note?, password, idempotencyKey } -> receipt
+//   GET  /api/wallet/transfers/:id  receipt (sender or receiver only)
 //   GET  /api/payments/:id[/qr.svg] owner or admin       POST /api/payments/:id/simulate-paid  (demo mode only)
 // Payment gateway
 //   POST /api/payments/webhook      { ref, amount, status: "paid", transactionId }  header x-signature: sha256=<HMAC>
@@ -36,6 +39,7 @@
 //   GET  /api/admin/riders?status=pending · POST /api/admin/riders/:userId/(approve|reject)
 //   POST /api/admin/orders          { pickup, dropoff } test order from the ops map
 //   GET  /api/admin/payments?status= · POST /api/admin/payments/:id/(confirm|refunded|refund-to-wallet)
+//   GET  /api/admin/transfers       recent wallet transfers with both parties
 //
 // WebSocket /ws?role=rider | merchant | customer&orderId=X | ops    (cookie of that role required)
 //   rider  -> server: location, accept, decline, status, offline      server -> rider: rider:state, offer, ...
@@ -50,7 +54,7 @@ import { WebSocketServer } from 'ws';
 import { Dispatcher } from './dispatcher.js';
 import { RESTAURANTS, restaurantById, priceItems } from './restaurants.js';
 import { TAGS, RatingError } from './ratings.js';
-import { Auth, AuthError, parseCookies, cookieName, sessionCookie, ROLES } from './auth.js';
+import { Auth, AuthError, parseCookies, cookieName, sessionCookie, ROLES, normalizePhone } from './auth.js';
 import { Payments, PaymentError } from './payments.js';
 import { Wallets, WalletError } from './wallets.js';
 import { Store } from './store.js';
@@ -128,6 +132,18 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   const sameOrigin = (req) => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
   const clientIp = (req) => req.socket.remoteAddress ?? 'unknown';
   const merchantRestaurant = (u) => (u ? restaurantById(u.restaurantId) : null);
+
+  // ----- wallet transfer helpers -----
+  /** Only active customer accounts can receive money. */
+  const findRecipient = (phone) => { const p = normalizePhone(phone); const u = p && p !== 'admin' ? auth.find('customer', p) : null; return u?.status === 'active' ? u : null; };
+  /** "สมชาย ใจดี" -> "สม*** ใจ***": enough to confirm the right person, not enough to read the full name. */
+  const maskName = (name) => String(name ?? '').trim().split(/\s+/).map((w) => [...w].slice(0, 2).join('') + '***').join(' ');
+  const maskPhone = (ph) => `${ph.slice(0, 3)}-xxx-${ph.slice(6)}`;
+  const receipt = (t, viewerId) => {
+    const sent = t.fromUser === viewerId, other = auth.get(sent ? t.toUser : t.fromUser);
+    return { id: t.id, direction: sent ? 'out' : 'in', amount: t.amount / 100, note: t.note, createdAt: t.createdAt,
+             counterparty: other ? { name: maskName(other.name), phone: maskPhone(other.phone) } : null };
+  };
 
   /** Who may read an order: its customer, its restaurant, its rider, or an admin. */
   function canSeeOrder(req, o) {
@@ -281,6 +297,31 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
           dispatcher.emit('payment:update', t); // saved like any payment
           return json(res, 201, payments.publicView(t));
         }
+        // ----- transfers between wallets -----
+        if (req.method === 'POST' && p === '/api/wallet/recipient') {
+          // Limited so nobody can walk through phone numbers to find out who uses the app.
+          if (auth.rateLimited(`lookup:${me.id}`, 20, 10 * 60_000)) return json(res, 429, { error: 'too many lookups, try again later' });
+          const to = findRecipient((await readBody(req)).phone);
+          if (to?.id === me.id) return json(res, 400, { error: 'cannot transfer to yourself' });
+          if (!to) return json(res, 404, { error: 'no customer with this phone number' });
+          return json(res, 200, { name: maskName(to.name), phone: maskPhone(to.phone) });
+        }
+        if (req.method === 'POST' && p === '/api/wallet/transfers') {
+          const body = await readBody(req);
+          auth.confirmPassword(me, body.password); // asked every time: an unlocked phone alone cannot send money
+          const to = findRecipient(body.phone);
+          if (!to) return json(res, 404, { error: 'no customer with this phone number' });
+          const r = wallets.transfer(me.id, to.id, Math.round(Number(body.amount) * 100), {
+            key: body.idempotencyKey, note: body.note, fromLabel: `${maskName(me.name)} (${maskPhone(me.phone)})`, toLabel: `${maskName(to.name)} (${maskPhone(to.phone)})` });
+          return json(res, r.duplicate ? 200 : 201, { ...receipt(r.transfer, me.id), balance: r.balance / 100 });
+        }
+        const tr = p.match(/^\/api\/wallet\/transfers\/(trf_[\w-]+)$/);
+        if (tr && req.method === 'GET') {
+          const t = wallets.getTransfer(tr[1]);
+          if (!t || (t.fromUser !== me.id && t.toUser !== me.id)) return json(res, 404, { error: 'not found' });
+          return json(res, 200, receipt(t, me.id));
+        }
+
         const tm = p.match(/^\/api\/wallet\/topups\/(top_[\w-]+)(\/qr\.png|\/simulate-paid)?$/);
         const t = tm && payments.get(tm[1]);
         if (!t || t.kind !== 'topup' || t.customerId !== me.id) return json(res, 404, { error: 'not found' });
@@ -364,7 +405,9 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         }
         if (req.method === 'POST' && p === '/api/admin/orders') { // test order placed from the ops map
           const body = await readBody(req);
-          return json(res, 201, dispatcher.createOrder({ pickup: body.pickup, dropoff: body.dropoff, customerId: 'ops-test', restaurant: 'ทดสอบจากหน้า Ops' }));
+          const at = body.pickup && Number.isFinite(body.pickup.lat) ? `${body.pickup.lat.toFixed(4)},${body.pickup.lng.toFixed(4)}` : 'x';
+          return json(res, 201, dispatcher.createOrder({ pickup: body.pickup, dropoff: body.dropoff, customerId: 'ops-test',
+            restaurant: 'ทดสอบจากหน้า Ops', restaurantId: `ops-test@${at}` })); // each map pickup point is its own "restaurant"
         }
         if (req.method === 'GET' && p === '/api/admin/payments') {
           return json(res, 200, payments.list(url.searchParams.get('status') || undefined).slice(0, 200).map((x) => ({ ...payments.publicView(x), orderId: x.orderId, history: x.history, refundReason: x.refundReason ?? null, paidVia: x.paidVia ?? null })));
@@ -379,6 +422,10 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
           const x = ap[2] === 'refund-to-wallet' ? payments.refundToWallet(ap[1]) : payments.markRefunded(ap[1], body.note);
           dispatcher.emit('payment:update', x);
           return json(res, 200, payments.publicView(x));
+        }
+        if (req.method === 'GET' && p === '/api/admin/transfers') { // for spotting scams and mule accounts
+          return json(res, 200, ledger.recentTransfers(100).map((t) => ({ ...t, amount: t.amount / 100,
+            from: auth.publicUser(auth.get(t.fromUser)), to: auth.publicUser(auth.get(t.toUser)) })));
         }
         if (req.method === 'GET' && p === '/api/admin/riders') {
           return json(res, 200, auth.list('rider', url.searchParams.get('status') || undefined).map((u) => auth.publicUser(u)));

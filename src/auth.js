@@ -148,6 +148,26 @@ export class Auth {
     return { token: this.issueSession(u), user: u };
   }
 
+  /**
+   * Re-check the password of an already signed-in user before a sensitive action (sending money).
+   * Shares the login lockout: 5 wrong passwords lock the account for 10 minutes everywhere.
+   */
+  confirmPassword(user, password) {
+    const key = this.#failKey('acct', `${user.role}:${user.phone}`);
+    if (this.#locked(key)) throw new AuthError(429, 'too many attempts, try again later');
+    if (!checkPassword(String(password ?? ''), user.salt, user.hash)) { this.#fail(key); throw new AuthError(401, 'wrong password', 'password'); }
+    this.fails.delete(key);
+  }
+
+  /** Simple sliding-window counter for things like recipient lookups. True when over the limit. */
+  rateLimited(key, max, windowMs) {
+    const now = this.now(), k = `rl:${key}`;
+    const hits = (this.fails.get(k)?.hits ?? []).filter((t) => now - t < windowMs);
+    hits.push(now);
+    this.fails.set(k, { hits });
+    return hits.length > max;
+  }
+
   issueSession(user) {
     const token = randomBytes(32).toString('base64url');
     const s = { userId: user.id, role: user.role, expiresAt: this.now() + SESSION_TTL_MS };

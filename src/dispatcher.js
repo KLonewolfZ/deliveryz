@@ -434,7 +434,16 @@ export class Dispatcher extends EventEmitter {
     }
     if (live.length === 0) return [];
 
-    const groups = planBatches(live[0].pickup, live, this.opts);
+    // Batch only orders that the same riders have declined. Otherwise one rider's "no" to an old
+    // order would also hide every new order batched with it from that rider.
+    const byDeclined = new Map();
+    for (const o of live) {
+      const sig = [...o.declinedBy].sort().join(',');
+      if (!byDeclined.has(sig)) byDeclined.set(sig, []);
+      byDeclined.get(sig).push(o);
+    }
+    const groups = [...byDeclined.values()].flatMap((part) => planBatches(part[0].pickup, part, this.opts))
+      .sort((a, b) => Math.min(...a.orders.map((o) => o.createdAt)) - Math.min(...b.orders.map((o) => o.createdAt)));
     const jobs = groups.map((g) => {
       const job = {
         id: shortId(), restaurantKey, restaurant: live[0].restaurant, pickup: live[0].pickup,

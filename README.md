@@ -7,7 +7,7 @@ npm install
 npm start          # landing http://localhost:3000 · /customer · /rider · /merchant · /ops (admin)
 TIME_SCALE=0.1 npm start   # demo: 10 minutes of cooking / accept windows pass in 1 minute
 npm run simulate   # in another terminal: fake riders and customers
-npm test           # 93 tests: wallet, database + restarts, auth, payments, batching, pricing, ratings, dispatcher, apps
+npm test           # 101 tests: transfers, wallet, database + restarts, auth, payments, batching, pricing, ratings, dispatcher, apps
 npm run backup     # copy the live database to data/backups/ (keeps the newest 14)
 ```
 
@@ -25,7 +25,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/geo.js` – distance, ETA, grid spatial index ("riders within X km")
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
-- `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits
+- `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
 - `src/payments.js` – PromptPay QR payload, payment states, refunds, webhook signature
 - `src/auth.js` – accounts, password hashing, sessions, rate limiting, demo seeding
 - `src/ratings.js` – rating rules, fairness excuse, summaries, public/anonymised views
@@ -57,7 +57,16 @@ and get refunds back instantly.
 - **Top-ups**: PromptPay QR for the exact amount (฿20–฿5,000 each, balance max ฿10,000, configurable),
   confirmed by the same gateway webhook / admin / demo simulation as order payments. Money that arrives
   after the QR expired is still credited.
-- Not included: withdrawing to a bank account, wallet-to-wallet transfers, KYC.
+- **Transfers between wallets** (customer to customer, by phone number):
+  - the sender first sees the recipient's masked name ("สม*** ใจ***", 081-xxx-5678) to check it is the right person;
+  - the account password is required for every transfer (5 wrong attempts lock the account for 10 minutes);
+  - ฿1–฿5,000 per transfer, ฿10,000 and 20 transfers per Bangkok day, recipient's balance limit respected;
+  - debit, credit and the transfer record are one transaction; an `idempotencyKey` from the app makes a
+    double tap or retry send once; recipient lookups are rate limited (20 per 10 minutes);
+  - both sides get a receipt; only sender and recipient can read it; a scam warning is shown before sending;
+  - /ops lists recent transfers with full names and flags recipients paid by 3+ people in 24 hours.
+- Not included: withdrawing to a bank account, KYC, push notification to the recipient, reversing a
+  transfer (needs a dispute process).
 
 > **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This

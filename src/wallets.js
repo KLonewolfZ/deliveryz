@@ -9,13 +9,24 @@
 // Legal note: holding customer money as stored value is regulated (in Thailand, e-money rules of the
 // Bank of Thailand). This is a technical prototype, not a licensed e-money service.
 
+import { randomBytes } from 'node:crypto';
 import { Store } from './store.js';
 
 export const WALLET_DEFAULTS = {
   maxBalance: 10_000_00, // ฿10,000
   minTopup: 20_00, // ฿20
   maxTopup: 5_000_00, // ฿5,000 per top-up
+  minTransfer: 1_00, // ฿1
+  maxTransfer: 5_000_00, // ฿5,000 per transfer
+  dailyTransfer: 10_000_00, // ฿10,000 sent per Bangkok calendar day
+  dailyTransferCount: 20, // at most 20 transfers sent per day
 };
+
+/** Start of today in Bangkok (UTC+7, no daylight saving), as a timestamp. */
+export function bangkokDayStart(now) {
+  const offset = 7 * 3600_000;
+  return Math.floor((now + offset) / 86_400_000) * 86_400_000 - offset;
+}
 
 export class WalletError extends Error { constructor(code, message) { super(message); this.code = code; } }
 
@@ -60,6 +71,42 @@ export class Wallets {
     if (this.balance(userId) + satang > maxBalance) throw new WalletError(409, `wallet balance cannot exceed ${toBaht(maxBalance)} baht`);
   }
 
+  /**
+   * Move money from one wallet to another. One transaction: limits checked, sender debited,
+   * receiver credited, transfer recorded - all or nothing. `key` comes from the sender's app;
+   * sending again with the same key returns the first transfer instead of paying twice.
+   */
+  transfer(fromUser, toUser, satang, { key, note = '', fromLabel = '', toLabel = '' } = {}) {
+    const L = this.limits;
+    if (!key || typeof key !== 'string' || key.length > 64) throw new WalletError(400, 'missing idempotency key');
+    if (fromUser === toUser) throw new WalletError(400, 'cannot transfer to yourself');
+    if (!Number.isInteger(satang) || satang < L.minTransfer || satang > L.maxTransfer) {
+      throw new WalletError(400, `transfer must be between ${toBaht(L.minTransfer)} and ${toBaht(L.maxTransfer)} baht`);
+    }
+    const memo = String(note ?? '').trim().slice(0, 50);
+    return this.store.transaction(() => {
+      const dup = this.store.transferByKey(fromUser, key);
+      if (dup) return { transfer: dup, duplicate: true, balance: this.balance(fromUser) };
+      const today = this.store.sentSince(fromUser, bangkokDayStart(this.now()));
+      if (today.count >= L.dailyTransferCount) throw new WalletError(429, 'daily transfer count reached');
+      if (today.total + satang > L.dailyTransfer) throw new WalletError(429, `daily transfer limit is ${toBaht(L.dailyTransfer)} baht`);
+      if (this.balance(fromUser) < satang) throw new WalletError(402, 'insufficient wallet balance');
+      if (this.balance(toUser) + satang > L.maxBalance) throw new WalletError(409, 'recipient wallet is full');
+      const t = { id: `trf_${randomBytes(9).toString('base64url')}`, fromUser, toUser, amount: satang, note: memo || null, idemKey: key, createdAt: this.now() };
+      this.store.addTransfer(t);
+      const balance = this.store.walletApply(fromUser, -satang, 'transfer_out', t.id, `โอนให้ ${toLabel}${memo ? ' · ' + memo : ''}`, t.createdAt);
+      this.store.walletApply(toUser, satang, 'transfer_in', t.id, `รับโอนจาก ${fromLabel}${memo ? ' · ' + memo : ''}`, t.createdAt);
+      return { transfer: t, duplicate: false, balance };
+    });
+  }
+
+  getTransfer(id) { return this.store.transfer(id); }
+
+  sentToday(userId) {
+    const s = this.store.sentSince(userId, bangkokDayStart(this.now()));
+    return { total: toBaht(s.total), count: s.count };
+  }
+
   history(userId, limit = 50) {
     return this.store.walletEntries(userId, limit).map((e) => ({
       id: e.id, type: e.type, amount: toBaht(e.amount), balanceAfter: toBaht(e.balance_after), ref: e.ref, note: e.note, at: e.created_at,
@@ -67,7 +114,9 @@ export class Wallets {
   }
 
   summary(userId) {
-    const { maxBalance, minTopup, maxTopup } = this.limits;
-    return { balance: toBaht(this.balance(userId)), limits: { maxBalance: toBaht(maxBalance), minTopup: toBaht(minTopup), maxTopup: toBaht(maxTopup) } };
+    const { maxBalance, minTopup, maxTopup, minTransfer, maxTransfer, dailyTransfer, dailyTransferCount } = this.limits;
+    return { balance: toBaht(this.balance(userId)), sentToday: this.sentToday(userId),
+             limits: { maxBalance: toBaht(maxBalance), minTopup: toBaht(minTopup), maxTopup: toBaht(maxTopup),
+                       minTransfer: toBaht(minTransfer), maxTransfer: toBaht(maxTransfer), dailyTransfer: toBaht(dailyTransfer), dailyTransferCount } };
   }
 }

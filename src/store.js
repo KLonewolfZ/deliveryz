@@ -43,6 +43,11 @@ const MIGRATIONS = [
    CREATE TABLE topups (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ref TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
                         amount REAL NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
    CREATE INDEX topups_user ON topups(user_id, created_at);`,
+  // v3: wallet-to-wallet transfers. UNIQUE(from_user, idem_key) makes a retried send a no-op.
+  `CREATE TABLE transfers (id TEXT PRIMARY KEY, from_user TEXT NOT NULL, to_user TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0),
+                           note TEXT, idem_key TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE (from_user, idem_key));
+   CREATE INDEX transfers_from ON transfers(from_user, created_at);
+   CREATE INDEX transfers_to ON transfers(to_user, created_at);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -80,6 +85,11 @@ export class Store {
       entryFind: q('SELECT * FROM wallet_entries WHERE user_id = ? AND type = ? AND ref = ?'),
       entryAdd: q('INSERT INTO wallet_entries (user_id, type, amount, balance_after, ref, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
       entries: q('SELECT id, type, amount, balance_after, ref, note, created_at FROM wallet_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?'),
+      transferAdd: q('INSERT INTO transfers (id, from_user, to_user, amount, note, idem_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      transferByKey: q('SELECT * FROM transfers WHERE from_user = ? AND idem_key = ?'),
+      transferGet: q('SELECT * FROM transfers WHERE id = ?'),
+      sentSince: q('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM transfers WHERE from_user = ? AND created_at >= ?'),
+      transfersRecent: q('SELECT * FROM transfers ORDER BY created_at DESC LIMIT ?'),
       topup: q(`INSERT INTO topups (id, user_id, ref, status, amount, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`),
     };
@@ -123,6 +133,12 @@ export class Store {
   saveMerchant(m) { this.st.merchant.run(m.key, toJson(m)); }
   saveRider(r) { this.st.rider.run(r.id, toJson(r)); }
   saveSetting(key, value) { this.st.setting.run(key, toJson(value)); }
+  addTransfer(t) { this.st.transferAdd.run(t.id, t.fromUser, t.toUser, t.amount, t.note ?? null, t.idemKey, t.createdAt); }
+  transferByKey(fromUser, key) { return this.#transferRow(this.st.transferByKey.get(fromUser, key)); }
+  transfer(id) { return this.#transferRow(this.st.transferGet.get(id)); }
+  sentSince(fromUser, since) { const r = this.st.sentSince.get(fromUser, since); return { total: r.total, count: r.n }; }
+  recentTransfers(limit = 50) { return this.st.transfersRecent.all(limit).map((r) => this.#transferRow(r)); }
+  #transferRow(r) { return r ? { id: r.id, fromUser: r.from_user, toUser: r.to_user, amount: r.amount, note: r.note, idemKey: r.idem_key, createdAt: r.created_at } : null; }
   saveTopup(t) { this.st.topup.run(t.id, t.customerId, t.ref, t.status, t.amount, t.createdAt, toJson(t)); }
 
   // ---------- wallet (amounts in satang) ----------
@@ -173,7 +189,7 @@ export class Store {
 
   counts() {
     const c = (t) => this.db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
-    return { users: c('users'), orders: c('orders'), payments: c('payments'), ratings: c('ratings'), jobs: c('jobs'), wallets: c('wallets'), topups: c('topups') };
+    return { users: c('users'), orders: c('orders'), payments: c('payments'), ratings: c('ratings'), jobs: c('jobs'), wallets: c('wallets'), topups: c('topups'), transfers: c('transfers') };
   }
 
   /** Consistent copy of the live database to `path` (safe while the server runs). */

@@ -15,11 +15,11 @@ const tmpDb = () => join(mkdtempSync(join(tmpdir(), 'db-')), 'delivery.db');
 test('schema migrations run once; reopening keeps the version; Sets survive as arrays', () => {
   const path = tmpDb();
   const a = new Store(path);
-  assert.equal(a.version, 2, 'v1 tables + v2 wallet tables');
+  assert.equal(a.version, 3, 'v1 core, v2 wallet, v3 transfers');
   a.saveOrder({ id: 'o1', customerId: 'c', restaurantKey: 'r', status: 'SEARCHING', createdAt: Date.now(), declinedBy: new Set(['R1']) });
   a.close();
   const b = new Store(path);
-  assert.equal(b.version, 2);
+  assert.equal(b.version, 3);
   assert.deepEqual(b.loadState().orders[0].declinedBy, ['R1']);
   b.close();
 });
@@ -185,17 +185,17 @@ test('failed rider searches do not pile up job rows', async () => {
   } finally { await s.stop(); }
 });
 
-test('an existing v1 database is upgraded to v2 without losing data', () => {
+test('an existing v1 database is upgraded to the latest schema without losing data', () => {
   const path = tmpDb();
   const a = new Store(path);
   a.saveOrder({ id: 'old', restaurantKey: 'r', status: 'DELIVERED', createdAt: Date.now() });
   a.close();
   // roll the file back to what a v1 install looked like
   const raw = new DatabaseSync(path);
-  raw.exec('DROP TABLE wallet_entries; DROP TABLE wallets; DROP TABLE topups; UPDATE schema_version SET version = 1;');
+  raw.exec('DROP TABLE transfers; DROP TABLE wallet_entries; DROP TABLE wallets; DROP TABLE topups; UPDATE schema_version SET version = 1;');
   raw.close();
   const b = new Store(path);
-  assert.equal(b.version, 2);
+  assert.equal(b.version, 3);
   assert.equal(b.counts().orders, 1);
   assert.equal(b.walletBalance('nobody'), 0);
   b.close();

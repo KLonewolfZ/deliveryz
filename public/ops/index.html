@@ -68,6 +68,7 @@
   <aside>
     <div id="pendingBox" class="hidden"><h2>ไรเดอร์รออนุมัติ <span id="pendingCount"></span></h2><div id="pending"></div></div>
     <div id="moneyBox" class="hidden"><h2>การเงินที่ต้องจัดการ</h2><div id="money"></div></div>
+    <div id="trfBox" class="hidden"><h2>โอนเงินระหว่างกระเป๋าล่าสุด</h2><div id="trf"></div></div>
     <h2>ราคาค่าส่ง (surge pricing)</h2>
     <div class="pricing">
       <div class="muted" id="clock"></div>
@@ -276,7 +277,9 @@ document.getElementById('pending').addEventListener('click', async (e) => {
   await fetch(`/api/admin/riders/${(a || r).dataset.approve || (a || r).dataset.reject}/${a ? 'approve' : 'reject'}`, { method: 'POST' });
   log(a ? 'อนุมัติไรเดอร์ใหม่แล้ว' : 'ไม่อนุมัติไรเดอร์'); loadPending();
 });
-document.getElementById('logout').addEventListener('click', async () => { await AuthUI.logout('admin'); location.reload(); });
+// Admin-only polling; stopped before logging out so no request goes out without a session.
+const adminTimers = [];
+document.getElementById('logout').addEventListener('click', async () => { adminTimers.forEach(clearInterval); await AuthUI.logout('admin'); location.reload(); });
 
 // ---------- payments: confirm transfers seen in the bank, record refunds paid back ----------
 const bahtH = (n) => `฿${Number(n).toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
@@ -313,15 +316,31 @@ document.getElementById('money').addEventListener('click', async (e) => {
   loadMoney();
 });
 
+// ---------- wallet transfers: full names and phones, for spotting scams and mule accounts ----------
+async function loadTransfers() {
+  try {
+    const list = await (await fetch('/api/admin/transfers')).json();
+    document.getElementById('trfBox').classList.toggle('hidden', !list.length);
+    // accounts receiving from many different senders today are a common mule-account sign
+    const since = Date.now() - 24 * 3600_000, senders = {};
+    for (const t of list) if (t.createdAt >= since) (senders[t.toUser] ??= new Set()).add(t.fromUser);
+    document.getElementById('trf').innerHTML = list.slice(0, 12).map((t) => `<div class="order"><div class="top"><b>${bahtH(t.amount)}</b>
+      <span class="muted">${new Date(t.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</span></div>
+      <div class="muted">${escH(t.from?.name)} (${escH(t.from?.phone)}) → ${escH(t.to?.name)} (${escH(t.to?.phone)})${t.note ? ' · ' + escH(t.note) : ''}</div>
+      ${senders[t.toUser]?.size >= 3 ? `<div style="color:var(--offer); font-weight:600">ผู้รับได้เงินจาก ${senders[t.toUser].size} คนใน 24 ชม. ควรตรวจสอบ</div>` : ''}</div>`).join('');
+  } catch {}
+}
+
 // ---------- start (admins only) ----------
 (async () => {
   const me = (await AuthUI.me('admin')) || (await AuthUI.require('admin', { title: 'ศูนย์ควบคุม (Ops)',
     subtitle: 'สำหรับผู้ดูแลระบบเท่านั้น', demo: 'รหัสผ่านแอดมินแสดงในหน้าต่าง terminal ตอนเปิดเซิร์ฟเวอร์ครั้งแรก (หรือกำหนดเองด้วย ADMIN_PASSWORD)' }));
   document.getElementById('adminName').textContent = me.user.name;
   // Idle riders don't produce tracking events; refresh positions from the snapshot.
-  setInterval(async () => { try { const s = await (await fetch('/api/state')).json(); s.riders.forEach((r) => riders.set(r.id, r)); } catch {} }, 1000);
-  loadPending(); setInterval(loadPending, 15000);
-  loadMoney(); setInterval(loadMoney, 15000);
+  adminTimers.push(setInterval(async () => { try { const s = await (await fetch('/api/state')).json(); s.riders.forEach((r) => riders.set(r.id, r)); } catch {} }, 1000));
+  loadPending(); adminTimers.push(setInterval(loadPending, 15000));
+  loadMoney(); adminTimers.push(setInterval(loadMoney, 15000));
+  loadTransfers(); adminTimers.push(setInterval(loadTransfers, 15000));
   resize(); connect();
 })();
 addEventListener('resize', resize);
