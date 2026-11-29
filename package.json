@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "qrcode": "^1.5.4",
+    "web-push": "^3.6.7",
     "ws": "^8.18.0"
   },
   "devDependencies": {

@@ -26,6 +26,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
 - `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
+- `src/notify.js` – customer notifications: inbox, live WebSocket alert, Web Push (VAPID)
 - `src/payments.js` – PromptPay QR payload, payment states, refunds, webhook signature
 - `src/auth.js` – accounts, password hashing, sessions, rate limiting, demo seeding
 - `src/ratings.js` – rating rules, fairness excuse, summaries, public/anonymised views
@@ -65,12 +66,38 @@ and get refunds back instantly.
     double tap or retry send once; recipient lookups are rate limited (20 per 10 minutes);
   - both sides get a receipt; only sender and recipient can read it; a scam warning is shown before sending;
   - /ops lists recent transfers with full names and flags recipients paid by 3+ people in 24 hours.
-- Not included: withdrawing to a bank account, KYC, push notification to the recipient, reversing a
-  transfer (needs a dispute process).
+- Not included: withdrawing to a bank account, KYC, reversing a transfer (needs a dispute process).
 
 > **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
 > is a technical prototype: get legal advice before taking real money into wallets.
+
+## Notifications: money in (แจ้งเตือนเงินเข้า)
+`src/notify.js`. When money arrives in a wallet the customer is told three ways:
+
+| Event | Message |
+|---|---|
+| transfer received | "ได้รับเงินโอน ฿120.50" · from masked sender (ลู*** · 081-xxx-5678) · note |
+| top-up paid | "เติมเงินสำเร็จ ฿500" |
+| refund into the wallet | "ได้รับเงินคืน ฿167" with the order |
+
+1. **Inbox**: saved in the `notifications` table (bell icon, unread badge on the bell and the wallet
+   tab, "อ่านทั้งหมด"). Each event is saved once (`UNIQUE(user, dedupe)`), so a webhook delivered twice
+   still notifies once. Tapping an item opens the receipt.
+2. **Live in the app**: every open app of the customer keeps a WebSocket (`/ws?role=customer`) and
+   shows a toast + sound + vibration on any screen within ~50 ms; the wallet balance refreshes by itself.
+3. **Web Push** (phone lock screen, app closed): the customer turns it on in การแจ้งเตือน. The server
+   signs pushes with VAPID keys made once and kept in the database (changing them breaks every
+   subscription). Dead subscriptions (404/410) are removed. Only real browser push services
+   (Google, Mozilla, Apple, Microsoft) are accepted as endpoints, so the server cannot be made to call
+   other addresses.
+   - Needs HTTPS (localhost is fine for testing).
+   - iPhone: iOS 16.4+, and only after "เพิ่มไปยังหน้าจอโฮม"; the app explains this.
+   - Set `VAPID_SUBJECT=mailto:you@yourdomain` so push services can contact you.
+   - The lock screen shows the amount and the masked sender; anyone holding the phone can read it.
+
+API: `GET /api/notifications`, `POST /api/notifications/read {id?}`, `GET /api/push/key`,
+`POST /api/push/subscriptions {subscription}`, `POST /api/push/unsubscribe {endpoint}`.
 
 ## Database (SQLite)
 Everything that matters is saved in `data/delivery.db` (SQLite built into Node 22, no server to run,

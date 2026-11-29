@@ -48,6 +48,15 @@ const MIGRATIONS = [
                            note TEXT, idem_key TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE (from_user, idem_key));
    CREATE INDEX transfers_from ON transfers(from_user, created_at);
    CREATE INDEX transfers_to ON transfers(to_user, created_at);`,
+  // v4: notifications inbox and Web Push subscriptions. UNIQUE(user, dedupe) means a retried
+  // event (gateway webhook sent twice, etc.) notifies once.
+  `CREATE TABLE notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+                               body TEXT NOT NULL, url TEXT, data TEXT, dedupe TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER,
+                               UNIQUE (user_id, dedupe));
+   CREATE INDEX notifications_user ON notifications(user_id, id);
+   CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+                                    created_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
+   CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -90,6 +99,19 @@ export class Store {
       transferGet: q('SELECT * FROM transfers WHERE id = ?'),
       sentSince: q('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM transfers WHERE from_user = ? AND created_at >= ?'),
       transfersRecent: q('SELECT * FROM transfers ORDER BY created_at DESC LIMIT ?'),
+      noteAdd: q('INSERT OR IGNORE INTO notifications (user_id, type, title, body, url, data, dedupe, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+      noteByDedupe: q('SELECT * FROM notifications WHERE user_id = ? AND dedupe = ?'),
+      notes: q('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?'),
+      unread: q('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL'),
+      readAll: q('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL'),
+      readOne: q('UPDATE notifications SET read_at = ? WHERE user_id = ? AND id = ? AND read_at IS NULL'),
+      subAdd: q(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, failures = 0`),
+      subsOf: q('SELECT * FROM push_subscriptions WHERE user_id = ?'),
+      subDel: q('DELETE FROM push_subscriptions WHERE endpoint = ?'),
+      subDelUser: q('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?'),
+      subFail: q('UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = ?'),
+      subOk: q('UPDATE push_subscriptions SET failures = 0 WHERE endpoint = ?'),
       topup: q(`INSERT INTO topups (id, user_id, ref, status, amount, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`),
     };
@@ -139,6 +161,23 @@ export class Store {
   sentSince(fromUser, since) { const r = this.st.sentSince.get(fromUser, since); return { total: r.total, count: r.n }; }
   recentTransfers(limit = 50) { return this.st.transfersRecent.all(limit).map((r) => this.#transferRow(r)); }
   #transferRow(r) { return r ? { id: r.id, fromUser: r.from_user, toUser: r.to_user, amount: r.amount, note: r.note, idemKey: r.idem_key, createdAt: r.created_at } : null; }
+  // ---------- notifications ----------
+  /** Returns the stored row, or null when this (user, dedupe) was already notified. */
+  addNotification(n) {
+    const r = this.st.noteAdd.run(n.userId, n.type, n.title, n.body, n.url ?? null, n.data ? toJson(n.data) : null, n.dedupe, n.createdAt);
+    return r.changes ? this.#noteRow(this.st.noteByDedupe.get(n.userId, n.dedupe)) : null;
+  }
+  notifications(userId, limit = 50) { return this.st.notes.all(userId, limit).map((r) => this.#noteRow(r)); }
+  unreadCount(userId) { return this.st.unread.get(userId).n; }
+  markRead(userId, id, now) { return (id == null ? this.st.readAll.run(now, userId) : this.st.readOne.run(now, userId, id)).changes; }
+  #noteRow(r) { return { id: r.id, type: r.type, title: r.title, body: r.body, url: r.url, data: r.data ? JSON.parse(r.data) : null, createdAt: r.created_at, readAt: r.read_at }; }
+  savePushSubscription(userId, sub, now) { this.st.subAdd.run(sub.endpoint, userId, sub.keys.p256dh, sub.keys.auth, now); }
+  pushSubscriptions(userId) { return this.st.subsOf.all(userId).map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth }, failures: r.failures })); }
+  deletePushSubscription(endpoint, userId) { return (userId ? this.st.subDelUser.run(endpoint, userId) : this.st.subDel.run(endpoint)).changes; }
+  pushFailed(endpoint) { this.st.subFail.run(endpoint); }
+  pushOk(endpoint) { this.st.subOk.run(endpoint); }
+  setting(key) { const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key); return r ? JSON.parse(r.value) : null; }
+
   saveTopup(t) { this.st.topup.run(t.id, t.customerId, t.ref, t.status, t.amount, t.createdAt, toJson(t)); }
 
   // ---------- wallet (amounts in satang) ----------

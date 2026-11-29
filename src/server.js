@@ -24,6 +24,8 @@
 //   POST /api/wallet/recipient      { phone } -> masked name, to confirm before sending (rate limited)
 //   POST /api/wallet/transfers      { phone, amount, note?, password, idempotencyKey } -> receipt
 //   GET  /api/wallet/transfers/:id  receipt (sender or receiver only)
+//   GET  /api/notifications · POST /api/notifications/read { id? }   inbox (money in: transfers, top-ups, refunds)
+//   GET  /api/push/key · POST /api/push/subscriptions { subscription } · POST /api/push/unsubscribe { endpoint }
 //   GET  /api/payments/:id[/qr.svg] owner or admin       POST /api/payments/:id/simulate-paid  (demo mode only)
 // Payment gateway
 //   POST /api/payments/webhook      { ref, amount, status: "paid", transactionId }  header x-signature: sha256=<HMAC>
@@ -41,7 +43,7 @@
 //   GET  /api/admin/payments?status= · POST /api/admin/payments/:id/(confirm|refunded|refund-to-wallet)
 //   GET  /api/admin/transfers       recent wallet transfers with both parties
 //
-// WebSocket /ws?role=rider | merchant | customer&orderId=X | ops    (cookie of that role required)
+// WebSocket /ws?role=rider | merchant | customer (inbox) | customer&orderId=X | ops    (cookie of that role required)
 //   rider  -> server: location, accept, decline, status, offline      server -> rider: rider:state, offer, ...
 //   merchant -> server: accept, reject, ready, settings, sync         server -> merchant: merchant:state, ...
 //   server -> customer: order:update, tracking (own order only)       server -> ops: everything
@@ -59,15 +61,17 @@ import { Payments, PaymentError } from './payments.js';
 import { Wallets, WalletError } from './wallets.js';
 import { Store } from './store.js';
 import { attachStore } from './persistence.js';
+import { Notifier } from './notify.js';
 import QRCode from 'qrcode';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
-export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null } = {}) {
+export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null, notify: notifyConfig = {} } = {}) {
   // The wallet ledger lives in the main database so a wallet debit commits together with its order.
   const ledger = store ?? new Store(':memory:');
   const wallets = new Wallets({ store: ledger, now: dispatcherOptions.now, ...(paymentConfig.walletLimits ?? {}) });
   const payments = new Payments({ now: dispatcherOptions.now, ...paymentConfig, wallets });
+  const notifier = new Notifier({ store: ledger, now: dispatcherOptions.now, ...notifyConfig });
   const dispatcher = new Dispatcher({ ...dispatcherOptions, payments });
   // Restore first (no events), then start writing every change through to the database.
   const restored = store ? dispatcher.restore(store.loadState({ now: dispatcher.now() })) : null;
@@ -76,6 +80,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   const customers = new Map(); // orderId -> Set<ws>
   const merchants = new Map(); // restaurantId -> Set<ws> (several tablets per kitchen is normal)
   const ops = new Set();
+  const inboxes = new Map(); // customer userId -> Set<ws>: every open app of that customer, on any screen
 
   const send = (ws, type, data) => { if (ws?.readyState === 1) ws.send(JSON.stringify({ type, data })); };
   const toOps = (type, data) => { for (const ws of ops) send(ws, type, data); };
@@ -102,7 +107,18 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
     toOps('rating', { orderId: r.orderId, riderId: r.riderId, restaurantKey: r.restaurantKey, rider: r.rider?.stars ?? null,
                       restaurant: r.restaurant?.stars ?? null, excused: r.rider?.excused ?? false });
   });
-  dispatcher.on('payment:update', (p) => { const v = payments.publicView(p); toCustomers(p.orderId, 'payment', v); toOps('payment', v); });
+  dispatcher.on('payment:update', (p) => {
+    const v = payments.publicView(p); toCustomers(p.orderId, 'payment', v); toOps('payment', v);
+    // money into a wallet -> tell the customer (dedupe: a repeated event notifies once)
+    try {
+      if (p.kind === 'topup' && p.status === 'PAID') {
+        notifier.notify(p.customerId, { type: 'topup', title: `เติมเงินสำเร็จ ${thb(p.amount)}`, body: 'เงินเข้ากระเป๋าเงินแล้ว พร้อมใช้จ่าย', url: '/customer/#/wallet', data: { amount: p.amount }, dedupe: `topup:${p.id}` });
+      } else if (p.status === 'REFUNDED' && p.refundedTo === 'wallet') {
+        notifier.notify(p.customerId, { type: 'refund', title: `ได้รับเงินคืน ${thb(p.amount)}`, body: `คืนเข้ากระเป๋าเงิน · ออเดอร์ #${p.orderId}`, url: `/customer/#/o/${p.orderId}`, data: { amount: p.amount, orderId: p.orderId }, dedupe: `refund:${p.id}` });
+      }
+    } catch (err) { console.error('notify failed:', err.message); }
+  });
+  notifier.on('notification', ({ userId, notification, unread }) => { for (const ws of inboxes.get(userId) ?? []) send(ws, 'notification', { notification, unread }); });
   dispatcher.on('merchant:update', (m) => { toMerchant(m.key, 'merchant:update', m); toOps('merchant:update', m); });
   dispatcher.on('rider:update', (r) => toOps('rider:update', r));
   dispatcher.on('job:update', (j) => { toOps('job:update', j); if (j.riderId) pushRiderState(j.riderId); });
@@ -144,6 +160,8 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
     return { id: t.id, direction: sent ? 'out' : 'in', amount: t.amount / 100, note: t.note, createdAt: t.createdAt,
              counterparty: other ? { name: maskName(other.name), phone: maskPhone(other.phone) } : null };
   };
+
+  const thb = (n) => `฿${Number(n).toLocaleString('th-TH', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
   /** Who may read an order: its customer, its restaurant, its rider, or an admin. */
   function canSeeOrder(req, o) {
@@ -285,6 +303,22 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         return o && canSeeOrder(req, o) ? json(res, 200, dispatcher.publicOrder(o)) : json(res, 404, { error: 'not found' });
       }
 
+      // ----- notifications (customer) -----
+      if (p === '/api/notifications' || p === '/api/notifications/read' || p.startsWith('/api/push/')) {
+        if (req.method === 'GET' && p === '/api/push/key') return json(res, 200, { publicKey: notifier.publicKey });
+        const me = need('customer'); if (!me) return;
+        if (req.method === 'GET' && p === '/api/notifications') return json(res, 200, notifier.list(me.id, 50));
+        if (req.method === 'POST' && p === '/api/notifications/read') {
+          const { id } = await readBody(req);
+          return json(res, 200, { unread: notifier.markRead(me.id, Number.isInteger(id) ? id : null) });
+        }
+        if (req.method === 'POST' && p === '/api/push/subscriptions') {
+          return notifier.subscribe(me.id, (await readBody(req)).subscription) ? json(res, 201, { ok: true }) : json(res, 400, { error: 'invalid push subscription' });
+        }
+        if (req.method === 'POST' && p === '/api/push/unsubscribe') return json(res, 200, { removed: notifier.unsubscribe(me.id, (await readBody(req)).endpoint) });
+        return json(res, 404, { error: 'not found' });
+      }
+
       // ----- wallet (customer) -----
       if (p === '/api/wallet' || p.startsWith('/api/wallet/')) {
         const me = need('customer'); if (!me) return;
@@ -313,6 +347,12 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
           if (!to) return json(res, 404, { error: 'no customer with this phone number' });
           const r = wallets.transfer(me.id, to.id, Math.round(Number(body.amount) * 100), {
             key: body.idempotencyKey, note: body.note, fromLabel: `${maskName(me.name)} (${maskPhone(me.phone)})`, toLabel: `${maskName(to.name)} (${maskPhone(to.phone)})` });
+          if (!r.duplicate) {
+            const memo = r.transfer.note ? ` · ${r.transfer.note}` : '';
+            notifier.notify(to.id, { type: 'transfer_in', title: `ได้รับเงินโอน ${thb(r.transfer.amount / 100)}`,
+              body: `จาก ${maskName(me.name)} (${maskPhone(me.phone)})${memo}`, url: `/customer/#/wallet/transfer/${r.transfer.id}`,
+              data: { transferId: r.transfer.id, amount: r.transfer.amount / 100 }, dedupe: `transfer_in:${r.transfer.id}` });
+          }
           return json(res, r.duplicate ? 200 : 201, { ...receipt(r.transfer, me.id), balance: r.balance / 100 });
         }
         const tr = p.match(/^\/api\/wallet\/transfers\/(trf_[\w-]+)$/);
@@ -494,6 +534,16 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       return;
     }
 
+    if (role === 'customer' && !q.get('orderId')) { // inbox: notifications for this customer on any screen
+      const me = userOf(req, 'customer');
+      if (!me) return ws.close(4401, 'login required');
+      if (!inboxes.has(me.id)) inboxes.set(me.id, new Set());
+      inboxes.get(me.id).add(ws);
+      send(ws, 'inbox', { unread: notifier.list(me.id, 0).unread });
+      ws.on('close', () => { inboxes.get(me.id)?.delete(ws); if (!inboxes.get(me.id)?.size) inboxes.delete(me.id); });
+      return;
+    }
+
     if (role === 'customer') {
       const me = userOf(req, 'customer');
       if (!me) return ws.close(4401, 'login required');
@@ -541,10 +591,11 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   });
 
   return {
-    server, dispatcher, auth, payments, wallets, store, restored,
+    server, dispatcher, auth, payments, wallets, notifier, store, restored,
     listen: (port = 3000) => new Promise((r) => server.listen(port, () => r(server.address().port))),
     close: () => new Promise((r) => {
       dispatcher.shutdown();
+      notifier.removeAllListeners();
       for (const c of wss.clients) c.terminate();
       wss.close(() => server.close(() => r()));
     }),
@@ -562,6 +613,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ? { restaurants: RESTAURANTS, simRiders: 40, simPassword: process.env.SIM_PASSWORD, adminPassword: process.env.ADMIN_PASSWORD }
     : { demo: false, adminPassword: process.env.ADMIN_PASSWORD });
   const app = createServer({ timeScale: Number(process.env.TIME_SCALE) || 1 }, { auth, store, secureCookies: process.env.COOKIE_SECURE === '1',
+    notify: { subject: process.env.VAPID_SUBJECT || undefined },
     payments: { promptPayId: process.env.PROMPTPAY_ID || undefined, accountName: process.env.PROMPTPAY_NAME || undefined,
                 webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || null, allowSimulate: demo } });
   const port = await app.listen(Number(process.env.PORT) || 3000);

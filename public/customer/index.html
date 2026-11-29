@@ -122,6 +122,15 @@
   .ledger .amt { font-weight:800; }
   .ledger .amt.in { color:var(--accent); }
   .radio:has(input:disabled) { opacity:.6; }
+  .bell { position:relative; color:var(--ink); }
+  .bell .badge { top:4px; left:auto; right:2px; }
+  .notes { list-style:none; margin:8px 0 0; padding:0; }
+  .notes a { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-bottom:1px solid var(--line); text-decoration:none; color:inherit; }
+  .notes li:last-child a { border-bottom:0; }
+  .notes .nicon { width:36px; height:36px; flex:none; border-radius:50%; background:var(--accent-soft); color:var(--accent); display:grid; place-items:center; font-weight:800; font-size:18px; }
+  .notes a.unread b { color:var(--ink); }
+  .notes .dot { width:10px; height:10px; border-radius:50%; background:var(--accent); flex:none; margin-top:6px; }
+  .pushcard { background:var(--accent-soft); border-color:transparent; }
   .sendbtn { margin-top:12px; background:rgba(255,255,255,.18); color:#fff; border:1px solid rgba(255,255,255,.45); min-height:44px; text-decoration:none; }
   .whocard { display:flex; gap:12px; align-items:center; }
   .amtinput { display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:12px; padding:0 12px; background:var(--card); }
@@ -193,7 +202,7 @@
 
 <nav class="tabs">
   <a href="#/" id="tabHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>สั่งอาหาร</a>
-  <a href="#/wallet" id="tabWallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg>กระเป๋าเงิน</a>
+  <a href="#/wallet" id="tabWallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M6 6V4h12v2"/></svg>กระเป๋าเงิน<span class="badge hidden" data-unread>0</span></a>
   <a href="#/orders" id="tabOrders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>ออเดอร์ของฉัน<span class="badge hidden" id="liveBadge">0</span></a>
 </nav>
 <div id="toast" class="hidden" aria-live="polite"><div id="toastText"></div></div>
@@ -290,6 +299,7 @@ const routes = [
   [/^#\/wallet$/, viewWallet],
   [/^#\/wallet\/topup\/(top_[\w-]+)$/, viewTopup],
   [/^#\/wallet\/send$/, viewSend],
+  [/^#\/notifications$/, viewNotifications],
   [/^#\/wallet\/transfer\/(trf_[\w-]+)$/, viewReceipt],
 ];
 let cleanup = null;
@@ -302,7 +312,7 @@ async function route() {
   $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/|wallet)/.test(h) ? 'false' : 'page');
   $('tabWallet').setAttribute('aria-current', /^#\/wallet/.test(h) ? 'page' : 'false');
   $('tabOrders').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'page' : 'false');
-  for (const [re, fn] of routes) { const m = h.match(re); if (m) { window.scrollTo(0, 0); await fn(...m.slice(1)); renderCartBar(); return; } }
+  for (const [re, fn] of routes) { const m = h.match(re); if (m) { window.scrollTo(0, 0); setUnreadSoon(); await fn(...m.slice(1)); renderCartBar(); setUnread(S.unread); return; } }
   location.hash = '#/';
 }
 addEventListener('hashchange', route);
@@ -316,6 +326,7 @@ async function viewHome() {
   const root = $('root');
   root.innerHTML = `<header class="top"><span class="icon-btn" aria-hidden="true" style="color:var(--accent)">${ICON_PIN}</span>
       <a class="addr" href="#/address"><small>ส่งที่</small><b>${esc(S.address.label)} · ${esc(S.address.detail)}</b></a>
+      <a class="icon-btn bell" href="#/notifications" aria-label="การแจ้งเตือน"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge hidden" data-unread>0</span></a>
       <button class="icon-btn" id="account" aria-label="${S.user ? 'บัญชีของฉัน' : 'เข้าสู่ระบบ'}">${S.user ? `<span class="acct">${esc([...S.user.name][0])}</span>` : ICON_USER}</button></header>
     <main class="screen"><div id="banner"></div><h2 style="margin:4px 0 0; font-size:18px">ร้านใกล้คุณ</h2><div id="list" class="muted">กำลังโหลดร้าน…</div></main>`;
   try { await loadRestaurants(); } catch { $('list').textContent = 'โหลดร้านไม่ได้ ลองรีเฟรช'; return; }
@@ -324,6 +335,7 @@ async function viewHome() {
   renderHomeList();
 }
 function renderHomeList() {
+  if (!$('list')) return; // the customer left home before restaurants/prices finished loading
   const p = S.pricing;
   const hot = p && (p.period.multiplier > 1 || p.weather.multiplier > 1);
   $('banner').innerHTML = hot ? `<div class="banner"><span>⚠︎</span><span>ตอนนี้${p.weather.multiplier > 1 ? esc(p.weather.label) : ''}${p.weather.multiplier > 1 && p.period.multiplier > 1 ? ' และเป็น' : ''}${p.period.multiplier > 1 ? esc(p.period.label) : ''} ค่าส่งอาจสูงกว่าปกติเพื่อให้มีไรเดอร์รับงานเร็วขึ้น</span></div>` : '';
@@ -601,7 +613,8 @@ async function viewOrder(id) {
   $('root').innerHTML = `${topbar('ติดตามออเดอร์', '#/orders')}<main class="screen" id="track"><div class="muted">กำลังโหลด…</div></main>`;
   let o;
   if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อดูออเดอร์'))) { go('#/'); return; }
-  try { o = await api(`/api/orders/${id}`); } catch { $('track').innerHTML = '<div class="muted">ไม่พบออเดอร์นี้ในบัญชีของคุณ</div>'; return; }
+  try { o = await api(`/api/orders/${id}`); } catch { if ($('track')) $('track').innerHTML = '<div class="muted">ไม่พบออเดอร์นี้ในบัญชีของคุณ</div>'; return; }
+  if (!$('track')) return; // left this screen while loading
   S.orderCache.set(id, o); S.tracking = null;
   const addr = store.get(`addr:${id}`, null);
   if (!S.ratingTags) S.ratingTags = await api('/api/rating-tags').catch(() => null);
@@ -799,15 +812,134 @@ const STATUS_TAG = { AWAITING_PAYMENT: ['รอชำระเงิน', 'live'
   ASSIGNED: ['ไรเดอร์กำลังไปร้าน', 'live'], PICKED_UP: ['กำลังมาส่ง', 'live'], DELIVERED: ['ส่งแล้ว', ''], CANCELLED: ['ยกเลิก', 'bad'], NO_RIDER: ['ไม่มีไรเดอร์', 'bad'] };
 // ====================== wallet ======================
 const ENTRY_TH = { topup: 'เติมเงินพร้อมเพย์', order_payment: 'ชำระค่าอาหาร', refund: 'คืนเงิน', transfer_out: 'โอนเงินออก', transfer_in: 'รับเงินโอน' };
+// ====================== notifications ======================
+// Live: one WebSocket per open app receives money-in alerts on any screen.
+let inboxWs = null, inboxRetry = 0, inboxClosed = false;
+S.unread = 0;
+function setUnread(n) {
+  S.unread = n;
+  for (const el of document.querySelectorAll('[data-unread]')) { el.textContent = n > 99 ? '99+' : n; el.classList.toggle('hidden', !n); }
+  document.title = n ? `(${n}) อิ่มไว` : 'Food Delivery';
+}
+// each screen draws its own bell; show the current count on it as soon as it exists
+function setUnreadSoon() { queueMicrotask(() => setUnread(S.unread)); }
+function connectInbox() {
+  if (inboxWs && inboxWs.readyState <= 1) return;
+  inboxClosed = false;
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=customer`);
+  inboxWs = ws;
+  ws.onopen = () => { inboxRetry = 0; };
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === 'inbox') setUnread(m.data.unread);
+    if (m.type === 'notification') {
+      const n = m.data.notification;
+      setUnread(m.data.unread);
+      if (location.hash !== '#/notifications') toast(`${n.title} · ${n.body}`, 5000); // that screen shows it in the list
+      try { navigator.vibrate?.([120, 60, 120]); } catch {}
+      chime();
+      // refresh screens that show money
+      if (/^#\/(wallet|notifications)$/.test(location.hash)) route();
+    }
+  };
+  ws.onclose = (e) => {
+    if (inboxClosed || e.code === 4401) return;
+    setTimeout(connectInbox, Math.min(15000, 1000 * 2 ** inboxRetry++)); // phones drop connections; keep trying
+  };
+}
+function closeInbox() { inboxClosed = true; try { inboxWs?.close(); } catch {} inboxWs = null; setUnread(0); }
+let audioCtx;
+function chime() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.12].forEach((t, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = i ? 1320 : 880; g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.25);
+      o.connect(g).connect(audioCtx.destination); o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.3);
+    });
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user) { connectInbox(); refreshUnread(); } });
+async function refreshUnread() { if (!S.user) return; try { setUnread((await api('/api/notifications')).unread); } catch {} }
+
+// Web Push: alerts on the lock screen with the app closed.
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const b64ToBytes = (b64) => { const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+async function pushState() {
+  if (!pushSupported()) return isIOS() && !isStandalone() ? 'ios-install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration('/customer/');
+  const sub = await reg?.pushManager.getSubscription();
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+async function enablePush() {
+  if ((await Notification.requestPermission()) !== 'granted') return 'denied';
+  const reg = await navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' });
+  await navigator.serviceWorker.ready;
+  const { publicKey } = await api('/api/push/key');
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  await api('/api/push/subscriptions', { subscription: sub.toJSON() });
+  return 'on';
+}
+async function disablePush(quiet) {
+  try {
+    const reg = pushSupported() && await navigator.serviceWorker.getRegistration('/customer/');
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub) return;
+    await api('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe();
+  } catch (err) { if (!quiet) throw err; }
+}
+
+const NOTE_ICON = { transfer_in: '↓', topup: '+', refund: '↩' };
+async function viewNotifications() {
+  $('root').innerHTML = `${topbar('การแจ้งเตือน', '#/wallet')}<main class="screen" id="notes"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อดูการแจ้งเตือน'))) return go('#/');
+  const [list, state] = await Promise.all([api('/api/notifications').catch(() => ({ unread: 0, items: [] })), pushState()]);
+  setUnread(list.unread);
+  if (!$('notes')) return; // left this screen while loading
+  const PUSH_UI = {
+    on: '<b>แจ้งเตือนบนหน้าจอเปิดอยู่</b><div class="muted small">เครื่องนี้จะได้รับแจ้งเตือนเมื่อมีเงินเข้า แม้ปิดแอปอยู่</div><button class="btn btn-ghost" id="pushOff" style="margin-top:8px; min-height:40px">ปิดการแจ้งเตือนบนเครื่องนี้</button>',
+    off: '<b>รับแจ้งเตือนแม้ปิดแอป</b><div class="muted small">รู้ทันทีเมื่อมีเงินโอนเข้า เติมเงินสำเร็จ หรือได้รับเงินคืน</div><button class="btn btn-primary" id="pushOn" style="margin-top:8px">เปิดการแจ้งเตือน</button>',
+    denied: '<b>การแจ้งเตือนถูกปิดไว้</b><div class="muted small">คุณเคยกดไม่อนุญาตไว้ เปิดได้ที่การตั้งค่าเว็บไซต์ของเบราว์เซอร์ แล้วกลับมาที่หน้านี้</div>',
+    'ios-install': '<b>บน iPhone ต้องเพิ่มแอปลงหน้าจอหลักก่อน</b><div class="muted small">กดปุ่มแชร์ของ Safari แล้วเลือก “เพิ่มไปยังหน้าจอโฮม” จากนั้นเปิดแอปจากไอคอนบนหน้าจอ แล้วกลับมาเปิดการแจ้งเตือนที่หน้านี้ (iOS 16.4 ขึ้นไป)</div>',
+    unsupported: '<b>เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือนตอนปิดแอป</b><div class="muted small">คุณยังเห็นการแจ้งเตือนในแอปขณะเปิดใช้งาน และย้อนดูได้ที่หน้านี้</div>',
+  };
+  $('notes').innerHTML = `<div class="card pushcard">${PUSH_UI[state]}</div>
+    <div class="card"><div class="between"><h2 style="margin:0">ล่าสุด</h2>${list.unread ? '<button class="btn btn-ghost" id="readAll" style="min-height:36px; font-size:14px">อ่านทั้งหมด</button>' : ''}</div>
+    ${list.items.length ? `<ul class="notes">${list.items.map((n) => `<li><a href="${esc(n.url ? n.url.replace(/^\/customer\//, '') : '#/notifications')}" data-note="${n.id}" class="${n.readAt ? '' : 'unread'}">
+      <span class="nicon" aria-hidden="true">${NOTE_ICON[n.type] ?? '•'}</span>
+      <span class="grow"><b>${esc(n.title)}</b><div class="small muted">${esc(n.body)}</div>
+        <div class="small muted">${new Date(n.createdAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</div></span>
+      ${n.readAt ? '' : '<span class="dot" aria-label="ยังไม่อ่าน"></span>'}</a></li>`).join('')}</ul>`
+      : '<div class="muted" style="margin-top:8px">ยังไม่มีการแจ้งเตือน</div>'}</div>`;
+  $('notes').addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-note]');
+    if (a && a.classList.contains('unread')) api('/api/notifications/read', { id: Number(a.dataset.note) }).then((r) => setUnread(r.unread)).catch(() => {});
+    if (e.target.id === 'readAll') { setUnread((await api('/api/notifications/read', {})).unread); viewNotifications(); }
+    if (e.target.id === 'pushOn') {
+      e.target.disabled = true; e.target.textContent = 'กำลังเปิด…';
+      try { const r = await enablePush(); toast(r === 'on' ? 'เปิดการแจ้งเตือนแล้ว' : 'ไม่ได้รับอนุญาตให้แจ้งเตือน'); }
+      catch { toast('เปิดการแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง'); }
+      viewNotifications();
+    }
+    if (e.target.id === 'pushOff') { await disablePush(); toast('ปิดการแจ้งเตือนบนเครื่องนี้แล้ว'); viewNotifications(); }
+  });
+}
+
 async function viewWallet() {
-  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">กระเป๋าเงิน</h1></header><main class="screen" id="wal"><div class="muted">กำลังโหลด…</div></main>`;
+  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">กระเป๋าเงิน</h1><a class="icon-btn bell" href="#/notifications" aria-label="การแจ้งเตือน"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge hidden" data-unread>0</span></a></header><main class="screen" id="wal"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user) {
     $('wal').innerHTML = `<div class="card" style="text-align:center"><p class="muted">เข้าสู่ระบบเพื่อใช้กระเป๋าเงิน จ่ายค่าอาหารได้ในแตะเดียว และรับเงินคืนทันทีเมื่อออเดอร์ถูกยกเลิก</p><button class="btn btn-primary" id="walLogin">เข้าสู่ระบบ / สมัคร</button></div>`;
-    $('walLogin').addEventListener('click', async () => { if (await signIn()) viewWallet(); });
+    $('walLogin').addEventListener('click', async () => { if (await signIn() && location.hash === '#/wallet') viewWallet(); });
     return;
   }
   let w;
-  try { w = await api('/api/wallet'); } catch { $('wal').innerHTML = '<div class="muted">โหลดกระเป๋าเงินไม่ได้ ลองใหม่อีกครั้ง</div>'; return; }
+  try { w = await api('/api/wallet'); } catch { if ($('wal')) $('wal').innerHTML = '<div class="muted">โหลดกระเป๋าเงินไม่ได้ ลองใหม่อีกครั้ง</div>'; return; }
+  if (!$('wal')) return; // left this screen while loading
   S.wallet = w;
   const room = w.limits.maxBalance - w.balance;
   const presets = [100, 300, 500, 1000].filter((a) => a >= w.limits.minTopup && a <= Math.min(w.limits.maxTopup, room));
@@ -917,7 +1049,8 @@ async function viewReceipt(id) {
   $('root').innerHTML = `${topbar('รายละเอียดการโอน', '#/wallet')}<main class="screen" id="rcpt"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user && !(await signIn())) return go('#/');
   let r;
-  try { r = await api(`/api/wallet/transfers/${id}`); } catch { $('rcpt').innerHTML = '<div class="muted">ไม่พบรายการนี้</div>'; return; }
+  try { r = await api(`/api/wallet/transfers/${id}`); } catch { if ($('rcpt')) $('rcpt').innerHTML = '<div class="muted">ไม่พบรายการนี้</div>'; return; }
+  if (!$('rcpt')) return; // left this screen while loading
   const out = r.direction === 'out';
   $('rcpt').innerHTML = `<div class="card receipt"><div class="okmark" aria-hidden="true">✓</div>
       <h2>${out ? 'โอนเงินสำเร็จ' : 'ได้รับเงินโอน'}</h2><div class="payamt num">${baht(r.amount)}</div>
@@ -935,7 +1068,8 @@ async function viewTopup(id) {
   $('root').innerHTML = `${topbar('เติมเงิน', '#/wallet')}<main class="screen" id="top"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user && !(await signIn())) return go('#/');
   let t;
-  try { t = await api(`/api/wallet/topups/${id}`); } catch { $('top').innerHTML = '<div class="muted">ไม่พบรายการเติมเงินนี้</div>'; return; }
+  try { t = await api(`/api/wallet/topups/${id}`); } catch { if ($('top')) $('top').innerHTML = '<div class="muted">ไม่พบรายการเติมเงินนี้</div>'; return; }
+  if (!$('top')) return; // left this screen while loading
   const qr = `/api/wallet/topups/${t.id}/qr.png`;
   const render = () => {
     if (t.status === 'PAID') {
@@ -985,12 +1119,13 @@ async function viewOrders() {
   $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">ออเดอร์ของฉัน</h1></header><main class="screen" id="hist"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user) {
     $('hist').innerHTML = `<div class="card" style="text-align:center"><p class="muted">เข้าสู่ระบบเพื่อดูออเดอร์และติดตามไรเดอร์</p><button class="btn btn-primary" id="histLogin">เข้าสู่ระบบ / สมัคร</button></div>`;
-    $('histLogin').addEventListener('click', async () => { if (await signIn()) viewOrders(); });
+    $('histLogin').addEventListener('click', async () => { if (await signIn() && location.hash === '#/orders') viewOrders(); });
     return;
   }
   const orders = await api('/api/me/orders').catch(() => []);
   orders.forEach((o) => S.orderCache.set(o.id, o));
   updateLiveBadge();
+  if (!$('hist')) return; // left this screen while loading
   $('hist').innerHTML = orders.length ? orders.map((o) => {
     const [label, cls] = o.status === 'DELIVERED' && !o.rated ? ['ให้คะแนน ★', 'live'] : STATUS_TAG[o.status] ?? [o.status, ''];
     return `<button class="hist" data-go="#/o/${esc(o.id)}"><span class="grow"><b>${esc(o.restaurant ?? 'ร้านอาหาร')}</b>
@@ -1026,7 +1161,7 @@ const DEMO_HINT = 'ทดลองใช้: เบอร์ <code>0812345678</c
 async function signIn(subtitle) {
   try {
     const { user } = await AuthUI.require('customer', { signup: true, dismissable: true, subtitle, demo: DEMO_HINT });
-    S.user = user; toast(`สวัสดี คุณ${user.name}`); refreshBadge();
+    S.user = user; toast(`สวัสดี คุณ${user.name}`); refreshBadge(); connectInbox();
     if (/^#?\/?$/.test(location.hash)) route();
     return true;
   } catch { return false; }
@@ -1035,6 +1170,7 @@ document.addEventListener('click', async (e) => {
   if (!e.target.closest('#account')) return;
   if (!S.user) return signIn();
   if (confirm(`ออกจากระบบบัญชี ${S.user.name} (${S.user.phone})?`)) {
+    await disablePush(true); closeInbox(); // this phone should stop getting this account's alerts
     await AuthUI.logout('customer'); S.user = null; S.orderCache.clear(); updateLiveBadge(); toast('ออกจากระบบแล้ว'); route();
   }
 });
@@ -1045,7 +1181,7 @@ async function refreshBadge() {
 }
 
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
-AuthUI.me('customer').then((r) => { S.user = r?.user ?? null; refreshBadge(); route(); });
+AuthUI.me('customer').then((r) => { S.user = r?.user ?? null; refreshBadge(); route(); if (S.user) connectInbox(); });
 </script>
 </body>
 </html>
