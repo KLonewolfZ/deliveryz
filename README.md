@@ -26,7 +26,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
 - `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
-- `src/social.js` – social login for customers: LINE, Google, Facebook (OAuth 2.0 / OpenID Connect)
+- `src/social.js` – social login for customers: LINE, Google, Facebook, TikTok (OAuth 2.0 / OpenID Connect)
 - `src/promotions.js` – promotions and discount codes (restaurant- or platform-funded), limits, stacking
 - `src/ai.js` – AI features with Claude: food assistant, review summaries, help chat
 - `src/notify.js` – customer notifications: inbox, live WebSocket alert, Web Push (VAPID)
@@ -75,7 +75,7 @@ and get refunds back instantly.
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
 > is a technical prototype: get legal advice before taking real money into wallets.
 
-## Social login (LINE / Google / Facebook)
+## Social login (LINE / Google / Facebook / TikTok)
 `src/social.js`. Customers can sign in with LINE, Google or Facebook as well as phone + password. A
 button only appears for a provider whose keys are set:
 
@@ -84,6 +84,7 @@ button only appears for a provider whose keys are set:
 | LINE Login | `LINE_CHANNEL_ID`, `LINE_CHANNEL_SECRET` | `https://<your domain>/api/auth/social/line/callback` |
 | Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://<your domain>/api/auth/social/google/callback` |
 | Facebook Login | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `https://<your domain>/api/auth/social/facebook/callback` |
+| TikTok Login Kit for Web | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `https://<your domain>/api/auth/social/tiktok/callback` |
 
 Set `PUBLIC_URL=https://<your domain>` in production so the callback URL does not depend on the request.
 
@@ -99,6 +100,13 @@ How it works:
   checked with the channel secret; Google's id_token comes straight from Google's token endpoint over
   TLS; Facebook's profile is fetched with `appsecret_proof`. Issuer, audience and expiry are checked.
   Logins only redirect back into `/customer/`.
+- TikTok: scope `user.info.basic`; the profile comes from TikTok's user info API and its `open_id` must
+  match the one in the token response. TikTok only accepts registered HTTPS redirect URIs, so testing
+  needs a public HTTPS address (e.g. a tunnel), not `localhost`. Check the endpoints against TikTok's
+  current Login Kit docs before launch; they are set in `src/social.js` (`PROVIDERS.tiktok`).
+- **Instagram is not offered:** Meta shut down the Instagram Basic Display API (personal accounts) in
+  December 2024; "Instagram API with Instagram Login" only works for Business/Creator accounts, so most
+  customers could not use it. Facebook Login covers Meta accounts.
 - Not included: Sign in with Apple (needs a paid Apple developer account and a signed client secret),
   social login for riders and restaurants, verifying the phone number by SMS.
 

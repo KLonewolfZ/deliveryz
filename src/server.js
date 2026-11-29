@@ -257,7 +257,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         const safeNext = (n) => (typeof n === 'string' && /^\/customer\/[^\s\\]*$/.test(n) ? n.slice(0, 300) : '/customer/');
         const withParam = (next, k, v) => { const [path, hash] = next.split('#'); return `${path}${path.includes('?') ? '&' : '?'}${k}=${encodeURIComponent(v)}${hash !== undefined ? `#${hash}` : ''}`; };
         const redirect = (location, cookiesToSet = []) => { res.writeHead(302, { location, 'cache-control': 'no-store', 'set-cookie': cookiesToSet }); res.end(); };
-        const sm = p.match(/^\/api\/auth\/social\/(line|google|facebook)\/(start|callback)$/);
+        const sm = p.match(/^\/api\/auth\/social\/(line|google|facebook|tiktok)\/(start|callback)$/);
 
         if (req.method === 'GET' && p === '/api/auth/social/providers') return json(res, 200, { providers: social.list() });
         if (sm && req.method === 'GET' && sm[2] === 'start') {
@@ -326,7 +326,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         }
         const me = need('customer'); if (!me) return;
         if (req.method === 'GET' && p === '/api/me/social') return json(res, 200, { linked: ledger.socialOf(me.id), available: social.list(), hasPassword: !!me.hash });
-        const um = p.match(/^\/api\/me\/social\/(line|google|facebook)\/unlink$/);
+        const um = p.match(/^\/api\/me\/social\/(line|google|facebook|tiktok)\/unlink$/);
         if (um && req.method === 'POST') {
           // never leave an account with no way to sign in
           if (!me.hash && ledger.socialOf(me.id).length <= 1) return json(res, 409, { error: 'set a password before removing your only sign-in' });

@@ -10,6 +10,12 @@
 //   Google    id_token received directly from Google's token endpoint over TLS (OpenID Connect Core
 //             3.1.3.7 allows TLS instead of the signature here): issuer, audience, expiry, nonce
 //   Facebook  Graph API /me with appsecret_proof (no id_token in the classic web flow)
+//   TikTok    Login Kit for Web: user info API with the access token; the token response's open_id
+//             must match the profile's. TikTok names the app id `client_key`.
+//
+// Instagram is not offered: the Instagram Basic Display API (personal accounts) was shut down by Meta
+// in December 2024, and "Instagram API with Instagram Login" only accepts Business/Creator accounts.
+// Facebook Login covers Meta accounts.
 //
 // A provider is only offered when its keys are configured. Endpoint URLs can be overridden for tests.
 
@@ -41,11 +47,18 @@ export const PROVIDERS = {
     tokenUrl: 'https://graph.facebook.com/v19.0/oauth/access_token',
     meUrl: 'https://graph.facebook.com/v19.0/me',
   },
+  tiktok: {
+    name: 'TikTok', scope: 'user.info.basic', pkce: false, idToken: null, clientParam: 'client_key',
+    authUrl: 'https://www.tiktok.com/v2/auth/authorize/',
+    tokenUrl: 'https://open.tiktokapis.com/v2/oauth/token/',
+    meUrl: 'https://open.tiktokapis.com/v2/user/info/',
+  },
 };
 
 /** Read provider keys from the environment. Missing keys = provider not offered. */
 export function socialConfigFromEnv(env = process.env) {
-  const pairs = { line: ['LINE_CHANNEL_ID', 'LINE_CHANNEL_SECRET'], google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], facebook: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'] };
+  const pairs = { line: ['LINE_CHANNEL_ID', 'LINE_CHANNEL_SECRET'], google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+    facebook: ['FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET'], tiktok: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET'] };
   const providers = {};
   for (const [id, [k, s]] of Object.entries(pairs)) if (env[k] && env[s]) providers[id] = { clientId: env[k], clientSecret: env[s] };
   return { providers, publicUrl: env.PUBLIC_URL || null };
@@ -88,7 +101,7 @@ export class SocialAuth {
     const nonce = b64url(randomBytes(16));
     const verifier = p.pkce ? b64url(randomBytes(32)) : null;
     this.flows.set(state, { provider: id, verifier, nonce, next, linkUserId, origin, expiresAt: this.now() + FLOW_TTL_MS });
-    const q = new URLSearchParams({ response_type: 'code', client_id: p.clientId, redirect_uri: this.redirectUri(id, origin), scope: p.scope, state });
+    const q = new URLSearchParams({ response_type: 'code', [p.clientParam ?? 'client_id']: p.clientId, redirect_uri: this.redirectUri(id, origin), scope: p.scope, state });
     if (p.idToken) q.set('nonce', nonce);
     if (verifier) { q.set('code_challenge', b64url(createHash('sha256').update(verifier).digest())); q.set('code_challenge_method', 'S256'); }
     if (id === 'google') q.set('prompt', 'select_account');
@@ -115,13 +128,13 @@ export class SocialAuth {
     if (!code) throw new SocialError(400, 'missing code');
 
     const redirectUri = this.redirectUri(id, flow.origin);
-    const form = { grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: p.clientId, client_secret: p.clientSecret };
+    const form = { grant_type: 'authorization_code', code, redirect_uri: redirectUri, [p.clientParam ?? 'client_id']: p.clientId, client_secret: p.clientSecret };
     if (flow.verifier) form.code_verifier = flow.verifier;
     let tok;
     try {
       const res = await this.fetch(p.tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form) });
       tok = await res.json();
-      if (!res.ok) throw new Error(tok?.error_description || tok?.error?.message || `HTTP ${res.status}`);
+      if (!res.ok || (tok?.error && !tok?.access_token)) throw new Error(tok?.error_description || tok?.error?.message || tok?.error || `HTTP ${res.status}`);
     } catch (err) { throw new SocialError(502, `could not reach ${p.name}: ${err.message}`.slice(0, 200)); }
 
     let who;
@@ -139,6 +152,15 @@ export class SocialAuth {
       if (payload.nonce !== flow.nonce) throw new SocialError(502, 'id_token nonce mismatch');
       if (!payload.sub) throw new SocialError(502, 'id_token without subject');
       who = { subject: String(payload.sub), name: payload.name ?? null, email: payload.email_verified === false ? null : (payload.email ?? null), picture: payload.picture ?? null };
+    } else if (id === 'tiktok') {
+      try {
+        const res = await this.fetch(`${p.meUrl}?fields=open_id,display_name`, { headers: { authorization: `Bearer ${tok.access_token ?? ''}` } });
+        const body = await res.json();
+        const u = body?.data?.user;
+        if (!res.ok || !u?.open_id || (body?.error?.code && body.error.code !== 'ok')) throw new Error(body?.error?.message || `HTTP ${res.status}`);
+        if (tok.open_id && tok.open_id !== u.open_id) throw new Error('token and profile disagree');
+        who = { subject: String(u.open_id), name: u.display_name ?? null, email: null, picture: null };
+      } catch (err) { throw new SocialError(502, `could not reach ${p.name}: ${err.message}`.slice(0, 200)); }
     } else {
       // Facebook: ask Graph who owns this token; appsecret_proof ties the call to our app secret.
       const proof = createHmac('sha256', p.clientSecret).update(tok.access_token ?? '').digest('hex');

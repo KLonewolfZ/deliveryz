@@ -8,8 +8,8 @@ import { SocialAuth, socialConfigFromEnv } from '../src/social.js';
 import { createServer } from '../src/server.js';
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const SECRETS = { line: 'line-channel-secret', google: 'google-secret', facebook: 'fb-secret' };
-const IDS = { line: '1650000000', google: 'g-client.apps.googleusercontent.com', facebook: '987654321' };
+const SECRETS = { line: 'line-channel-secret', google: 'google-secret', facebook: 'fb-secret', tiktok: 'tt-secret' };
+const IDS = { line: '1650000000', google: 'g-client.apps.googleusercontent.com', facebook: '987654321', tiktok: 'awtiktokkey' };
 
 /**
  * A fake LINE / Google / Facebook. It checks what the real ones check (client secret, PKCE verifier,
@@ -26,16 +26,22 @@ async function fakeProviders() {
       if (what === 'token') {
         const g = grants.get(form.get('code'));
         if (!g || g.provider !== provider) return send(400, { error: 'invalid_grant' });
-        if (form.get('client_secret') !== SECRETS[provider] || form.get('client_id') !== IDS[provider]) return send(401, { error: 'invalid_client' });
+        if (form.get('client_secret') !== SECRETS[provider] || form.get(provider === 'tiktok' ? 'client_key' : 'client_id') !== IDS[provider]) return send(401, { error: 'invalid_client' });
         if (form.get('redirect_uri') !== g.redirectUri) return send(400, { error: 'redirect_uri mismatch' });
         if (g.challenge && createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url') !== g.challenge) return send(400, { error: 'pkce failed' });
         grants.delete(form.get('code'));
         if (provider === 'facebook') return send(200, { access_token: `fbtoken-${g.sub}`, token_type: 'bearer' });
+        if (provider === 'tiktok') return send(200, { access_token: `tttoken-${g.sub}`, open_id: f.tamper?.openId ?? g.sub, scope: 'user.info.basic', token_type: 'Bearer' });
         const claims = { iss: provider === 'line' ? 'https://access.line.me' : 'https://accounts.google.com', aud: IDS[provider], sub: g.sub, name: g.name,
           exp: Math.floor(Date.now() / 1000) + 3600, nonce: g.nonce, ...(f.tamper?.claims ?? {}) };
         const head = b64({ alg: provider === 'line' ? 'HS256' : 'RS256', typ: 'JWT' }), payload = b64(claims);
         const sig = provider === 'line' ? createHmac('sha256', f.tamper?.secret ?? SECRETS.line).update(`${head}.${payload}`).digest('base64url') : 'google-signature';
         return send(200, { access_token: 'at', id_token: `${head}.${payload}.${sig}` });
+      }
+      if (provider === 'tiktok' && what === 'me') {
+        const sub = (req.headers.authorization ?? '').replace('Bearer tttoken-', '');
+        if (!req.headers.authorization?.startsWith('Bearer tttoken-')) return send(401, { error: { code: 'access_token_invalid', message: 'bad token' } });
+        return send(200, { data: { user: { open_id: sub, display_name: 'ติ๊กต๊อก สายกิน' } }, error: { code: 'ok', message: '' } });
       }
       if (provider === 'facebook' && what === 'me') {
         const token = u.searchParams.get('access_token');
@@ -48,7 +54,7 @@ async function fakeProviders() {
   });
   await new Promise((r) => srv.listen(0, r));
   const base = `http://localhost:${srv.address().port}`;
-  f.config = Object.fromEntries(['line', 'google', 'facebook'].map((p) => [p, { clientId: IDS[p], clientSecret: SECRETS[p],
+  f.config = Object.fromEntries(['line', 'google', 'facebook', 'tiktok'].map((p) => [p, { clientId: IDS[p], clientSecret: SECRETS[p],
     authUrl: `${base}/${p}/authorize`, tokenUrl: `${base}/${p}/token`, meUrl: `${base}/${p}/me` }]));
   /** The person approves on the provider's page: the provider redirects back with a code. */
   f.approve = (authorizeUrl) => {
@@ -90,9 +96,10 @@ async function socialLogin(b, fake, provider, next = '/customer/#/checkout', ext
 }
 
 test('providers come from the environment; only configured ones are offered', () => {
-  const c = socialConfigFromEnv({ LINE_CHANNEL_ID: '1', LINE_CHANNEL_SECRET: 's', GOOGLE_CLIENT_ID: 'only-id' });
-  assert.deepEqual(Object.keys(c.providers), ['line']);
-  assert.deepEqual(new SocialAuth(c).list(), [{ id: 'line', name: 'LINE' }]);
+  const c = socialConfigFromEnv({ LINE_CHANNEL_ID: '1', LINE_CHANNEL_SECRET: 's', GOOGLE_CLIENT_ID: 'only-id', TIKTOK_CLIENT_KEY: 'k', TIKTOK_CLIENT_SECRET: 's' });
+  assert.deepEqual(Object.keys(c.providers), ['line', 'tiktok']);
+  assert.ok(!('instagram' in new SocialAuth({ providers: { instagram: { clientId: 'x', clientSecret: 'y' } } }).providers), 'Instagram is not offered');
+  assert.deepEqual(new SocialAuth(c).list(), [{ id: 'line', name: 'LINE' }, { id: 'tiktok', name: 'TikTok' }]);
   assert.deepEqual(new SocialAuth().list(), []);
 });
 
@@ -101,7 +108,7 @@ test('LINE: first login asks for a phone, then signs straight in; state, PKCE an
   const s = await boot(fake);
   try {
     const b = browser(s.base);
-    assert.deepEqual((await (await b.get('/api/auth/social/providers')).json()).providers.map((x) => x.id), ['line', 'google', 'facebook']);
+    assert.deepEqual((await (await b.get('/api/auth/social/providers')).json()).providers.map((x) => x.id), ['line', 'google', 'facebook', 'tiktok']);
 
     const start = await b.get('/api/auth/social/line/start?next=' + encodeURIComponent('/customer/#/checkout'));
     const to = new URL(start.headers.get('location'));
@@ -222,5 +229,23 @@ test('Facebook, linking from the account page, and unlinking never strands an ac
     assert.equal((await b.post('/api/me/social/facebook/unlink')).status, 200);
     assert.equal((await b.get('/api/auth/social/line/start?link=1')).status, 302);
     assert.equal((await browser(s.base).get('/api/auth/social/line/start?link=1')).status, 401, 'linking needs a signed-in customer');
+  } finally { await s.stop(); await fake.close(); }
+});
+
+test('TikTok: client_key, profile from the user info API, open_id must match the token', async () => {
+  const fake = await fakeProviders();
+  const s = await boot(fake);
+  try {
+    fake.who = { sub: 'tt-open-1', name: 'x' };
+    const b = browser(s.base);
+    const start = await b.get('/api/auth/social/tiktok/start');
+    const q = new URL(start.headers.get('location')).searchParams;
+    assert.equal(q.get('client_key'), IDS.tiktok); assert.equal(q.get('client_id'), null); assert.equal(q.get('scope'), 'user.info.basic');
+    assert.equal((await b.get(fake.approve(start.headers.get('location')))).headers.get('location'), '/customer/#/social-signup');
+    assert.equal((await (await b.get('/api/auth/social/pending')).json()).name, 'ติ๊กต๊อก สายกิน');
+    const done = await (await b.post('/api/auth/social/complete', { phone: '0877777777' })).json();
+    assert.deepEqual(s.store.socialOf(done.user.id).map((x) => x.provider), ['tiktok']);
+    fake.tamper = { openId: 'someone-else' };
+    assert.match((await socialLogin(browser(s.base), fake, 'tiktok')).headers.get('location'), /social_error=failed/);
   } finally { await s.stop(); await fake.close(); }
 });

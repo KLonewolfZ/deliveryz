@@ -56,6 +56,7 @@
   .au-social .line { background:#06c755; color:#fff; } .au-social .line i { background:#fff; color:#06c755; }
   .au-social .google { background:var(--card, #fff); color:var(--ink, #1d2127); border:1px solid var(--line, #e3e7eb); } .au-social .google i { background:#4285f4; color:#fff; }
   .au-social .facebook { background:#1877f2; color:#fff; } .au-social .facebook i { background:#fff; color:#1877f2; }
+  .au-social .tiktok { background:#111; color:#fff; } .au-social .tiktok i { background:#fff; color:#111; }
   .au-or { display:flex; align-items:center; gap:10px; color:var(--muted, #5f6b76); font-size:13px; }
   .au-or::before, .au-or::after { content:''; flex:1; height:1px; background:var(--line, #e3e7eb); }
   .au-fine { font-size:12px; color:var(--muted, #5f6b76); text-align:center; }`;
@@ -77,7 +78,7 @@
   // Social sign-in (customers): buttons for the providers the server has keys for.
   let providers = null;
   const socialProviders = () => (providers ??= call('/api/auth/social/providers').then((r) => r.providers).catch(() => []));
-  const ICON = { line: 'L', google: 'G', facebook: 'f' };
+  const ICON = { line: 'L', google: 'G', facebook: 'f', tiktok: '♪' };
   /** "Continue with LINE" links. They leave the page; the server brings the customer back to `next`. */
   function socialButtons(list, next = location.pathname + location.hash) {
     if (!list.length) return '';

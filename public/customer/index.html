@@ -218,7 +218,7 @@
   .acctlist { display:flex; flex-direction:column; gap:10px; }
   .acctrow { display:flex; align-items:center; gap:12px; min-height:48px; }
   .acctrow .pv { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; font-weight:800; color:#fff; flex:none; }
-  .pv.line { background:#06c755; } .pv.google { background:#4285f4; } .pv.facebook { background:#1877f2; }
+  .pv.line { background:#06c755; } .pv.google { background:#4285f4; } .pv.facebook { background:#1877f2; } .pv.tiktok { background:#111; }
   .field { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--muted); margin-bottom:10px; }
   .field input { min-height:50px; padding:0 14px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:17px; background:var(--bg); color:var(--ink); }
   .chat { display:flex; flex-direction:column; gap:8px; padding-bottom:8px; }
@@ -1397,8 +1397,8 @@ async function logOut() {
 }
 
 // ---------- social sign-in: finish the first login, account page ----------
-const PV_ICON = { line: 'L', google: 'G', facebook: 'f' };
-const SOCIAL_TH = { line: 'LINE', google: 'Google', facebook: 'Facebook' };
+const PV_ICON = { line: 'L', google: 'G', facebook: 'f', tiktok: '♪' };
+const SOCIAL_TH = { line: 'LINE', google: 'Google', facebook: 'Facebook', tiktok: 'TikTok' };
 async function viewSocialSignup() {
   $('root').innerHTML = `${topbar('ตั้งค่าบัญชี')}<main class="screen" id="ss"><div class="muted">กำลังโหลด…</div></main>`;
   let pend;
