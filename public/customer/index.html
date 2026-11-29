@@ -215,6 +215,12 @@
   .aisum .aiicon { width:28px; height:28px; border-radius:8px; }
   .aisum .aiicon svg { width:16px; height:16px; }
   .ainote { font-size:13px; color:var(--muted); }
+  .acctlist { display:flex; flex-direction:column; gap:10px; }
+  .acctrow { display:flex; align-items:center; gap:12px; min-height:48px; }
+  .acctrow .pv { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; font-weight:800; color:#fff; flex:none; }
+  .pv.line { background:#06c755; } .pv.google { background:#4285f4; } .pv.facebook { background:#1877f2; }
+  .field { display:flex; flex-direction:column; gap:6px; font-size:14px; color:var(--muted); margin-bottom:10px; }
+  .field input { min-height:50px; padding:0 14px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:17px; background:var(--bg); color:var(--ink); }
   .chat { display:flex; flex-direction:column; gap:8px; padding-bottom:8px; }
   .bubble { max-width:86%; padding:10px 14px; border-radius:16px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .bubble.bot { align-self:flex-start; background:var(--surface); border-top-left-radius:4px; }
@@ -341,6 +347,8 @@ const routes = [
   [/^#\/notifications$/, viewNotifications],
   [/^#\/wallet\/transfer\/(trf_[\w-]+)$/, viewReceipt],
   [/^#\/ai$/, viewAI],
+  [/^#\/social-signup$/, viewSocialSignup],
+  [/^#\/account$/, viewAccount],
   [/^#\/help(?:\/o\/([\w-]+))?$/, viewHelp],
 ];
 let cleanup = null;
@@ -1055,6 +1063,7 @@ async function viewWallet() {
 }
 // ---------- send money to another customer's wallet ----------
 const SEND_ERR = {
+  'set a password first': 'ตั้งรหัสผ่านก่อนโอนเงิน (บัญชีที่สมัครผ่านโซเชียล) ที่หน้า "บัญชีของฉัน"',
   'wrong password': 'รหัสผ่านไม่ถูกต้อง', 'too many attempts, try again later': 'ใส่รหัสผิดหลายครั้ง ระงับการโอนชั่วคราว 10 นาที',
   'insufficient wallet balance': 'ยอดในกระเป๋าเงินไม่พอ', 'recipient wallet is full': 'กระเป๋าเงินผู้รับเต็มวงเงินแล้ว โอนจำนวนนี้ไม่ได้',
   'cannot transfer to yourself': 'โอนให้ตัวเองไม่ได้', 'no customer with this phone number': 'ไม่พบผู้ใช้อิ่มไวที่ใช้เบอร์นี้',
@@ -1066,6 +1075,10 @@ async function viewSend() {
   if (!S.user && !(await signIn())) return go('#/');
   const w = await api('/api/wallet').catch(() => null);
   if (!w) { $('send').innerHTML = '<div class="muted">โหลดกระเป๋าเงินไม่ได้</div>'; return; }
+  if (S.user.hasPassword === false) { // social sign-in only: every transfer is confirmed with a password
+    $('send').innerHTML = '<div class="card"><h2>ตั้งรหัสผ่านก่อนโอนเงิน</h2><p class="muted">ทุกการโอนต้องยืนยันด้วยรหัสผ่าน เพื่อให้คนที่หยิบมือถือคุณไปโอนเงินไม่ได้ บัญชีนี้สมัครผ่านโซเชียลจึงยังไม่มีรหัสผ่าน</p><a class="btn btn-primary btn-block" href="#/account">ตั้งรหัสผ่าน</a></div>';
+    return;
+  }
   const L = w.limits, leftToday = Math.max(0, L.dailyTransfer - w.sentToday.total);
   const st = { step: 'who', phone: '', who: null, amount: '', note: '', err: '', key: crypto.randomUUID?.() || String(Date.now()) + Math.random() };
   const render = () => {
@@ -1375,12 +1388,102 @@ async function signIn(subtitle) {
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#account')) return;
   if (!S.user) return signIn();
-  if (confirm(`ออกจากระบบบัญชี ${S.user.name} (${S.user.phone})?`)) {
-    await disablePush(true); closeInbox(); // this phone should stop getting this account's alerts
-    forgetChat(); S.aiLast = null;
-    await AuthUI.logout('customer'); S.user = null; S.orderCache.clear(); updateLiveBadge(); toast('ออกจากระบบแล้ว'); route();
-  }
+  go('#/account');
 });
+async function logOut() {
+  await disablePush(true); closeInbox(); // this phone should stop getting this account's alerts
+  forgetChat(); S.aiLast = null;
+  await AuthUI.logout('customer'); S.user = null; S.orderCache.clear(); updateLiveBadge(); toast('ออกจากระบบแล้ว'); go('#/');
+}
+
+// ---------- social sign-in: finish the first login, account page ----------
+const PV_ICON = { line: 'L', google: 'G', facebook: 'f' };
+const SOCIAL_TH = { line: 'LINE', google: 'Google', facebook: 'Facebook' };
+async function viewSocialSignup() {
+  $('root').innerHTML = `${topbar('ตั้งค่าบัญชี')}<main class="screen" id="ss"><div class="muted">กำลังโหลด…</div></main>`;
+  let pend;
+  try { pend = await api('/api/auth/social/pending'); } catch { if ($('ss')) $('ss').innerHTML = '<div class="card">ลิงก์เข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง <button class="btn btn-primary btn-block" id="ssAgain" style="margin-top:10px">เข้าสู่ระบบ</button></div>'; $('ssAgain')?.addEventListener('click', () => signIn()); return; }
+  if (!$('ss')) return;
+  let askPw = false;
+  const draw = (msg = '') => {
+    $('ss').innerHTML = `<form class="card" id="ssForm" novalidate><div class="acctrow" style="margin-bottom:8px"><span class="pv ${esc(pend.provider)}" aria-hidden="true">${PV_ICON[pend.provider] ?? ''}</span>
+        <div class="grow"><b>เชื่อมกับ ${esc(pend.providerName)} แล้ว</b><div class="muted small">อีกขั้นเดียว: ใส่เบอร์มือถือเพื่อให้ไรเดอร์โทรหาได้ตอนส่งอาหาร</div></div></div>
+      ${msg ? `<div class="scamwarn" role="alert" style="margin-bottom:10px">${esc(msg)}</div>` : ''}
+      <label class="field">ชื่อที่ใช้ในการสั่งอาหาร<input name="name" maxlength="60" autocomplete="name" value="${esc(pend.name ?? '')}"></label>
+      <label class="field">เบอร์มือถือ<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="08x xxx xxxx" required></label>
+      ${askPw ? '<label class="field">เบอร์นี้มีบัญชีอิ่มไวอยู่แล้ว ใส่รหัสผ่านของบัญชีนั้นเพื่อเชื่อมเข้าด้วยกัน<input name="password" type="password" autocomplete="current-password" required></label>' : ''}
+      <button class="btn btn-primary btn-block" id="ssGo">${askPw ? 'เชื่อมบัญชี' : 'เริ่มสั่งอาหาร'}</button>
+      <p class="ainote">เราใช้เบอร์เพื่อติดต่อเรื่องออเดอร์เท่านั้น ไม่ได้รับรหัสผ่านของ ${esc(pend.providerName)} ของคุณ</p></form>`;
+  };
+  draw();
+  $('ss').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target, keep = { name: f.name.value, phone: f.phone.value };
+    $('ssGo').disabled = true;
+    try {
+      const r = await api('/api/auth/social/complete', { name: keep.name, phone: keep.phone, password: f.password?.value || undefined });
+      S.user = r.user; refreshBadge(); connectInbox();
+      toast(r.linkedExisting ? `เชื่อม ${pend.providerName} กับบัญชีเดิมแล้ว` : `ยินดีต้อนรับ คุณ${r.user.name}`);
+      location.hash = (r.next || '/customer/').split('#')[1] || '/';
+    } catch (err) {
+      const TH = { 'invalid phone': 'กรุณากรอกเบอร์มือถือ 10 หลัก', 'phone already registered': 'เบอร์นี้มีบัญชีอยู่แล้ว ใส่รหัสผ่านของบัญชีนั้นเพื่อเชื่อม',
+        'wrong password': 'รหัสผ่านไม่ถูกต้อง', 'too many attempts, try again later': 'ลองผิดหลายครั้งเกินไป รอ 10 นาทีแล้วลองใหม่',
+        'phone already linked to another sign-in': 'เบอร์นี้ผูกกับการเข้าสู่ระบบช่องทางอื่นอยู่แล้ว ลองเข้าสู่ระบบด้วยช่องทางเดิม',
+        'no pending social login': 'ลิงก์หมดอายุ กรุณาเข้าสู่ระบบใหม่' };
+      if (err.message === 'phone already registered') askPw = true;
+      draw(TH[err.message] || err.message);
+      $('ssForm').name.value = keep.name; $('ssForm').phone.value = keep.phone;
+      $('ssForm')[askPw ? 'password' : 'phone']?.focus();
+    }
+  });
+}
+async function viewAccount() {
+  $('root').innerHTML = `${topbar('บัญชีของฉัน')}<main class="screen" id="acct"><div class="muted">กำลังโหลด…</div></main>`;
+  if (!S.user && !(await signIn())) return go('#/');
+  const load = async () => {
+    const [who, soc] = await Promise.all([AuthUI.me('customer'), api('/api/me/social').catch(() => ({ linked: [], available: [], hasPassword: true }))]);
+    if (!$('acct')) return;
+    if (who?.user) S.user = who.user;
+    const linked = new Map(soc.linked.map((l) => [l.provider, l]));
+    const next = encodeURIComponent('/customer/#/account');
+    $('acct').innerHTML = `<div class="card"><div class="acctrow"><span class="avatar">${esc([...S.user.name][0])}</span><div class="grow"><b>${esc(S.user.name)}</b><div class="muted small">${esc(S.user.phone)}</div></div></div></div>
+      ${soc.available.length ? `<div class="card"><h2>เข้าสู่ระบบด้วยบัญชีโซเชียล</h2><div class="acctlist">${soc.available.map((p) => {
+        const l = linked.get(p.id);
+        return `<div class="acctrow"><span class="pv ${p.id}" aria-hidden="true">${PV_ICON[p.id]}</span><div class="grow"><b>${esc(p.name)}</b><div class="muted small">${l ? `เชื่อมแล้ว${l.name ? ` · ${esc(l.name)}` : ''}` : 'ยังไม่ได้เชื่อม'}</div></div>
+          ${l ? `<button class="btn btn-ghost" data-unlink="${p.id}" style="min-height:40px">ยกเลิก</button>` : `<a class="btn btn-ghost" href="/api/auth/social/${p.id}/start?link=1&next=${next}" style="min-height:40px; text-decoration:none">เชื่อม</a>`}</div>`;
+      }).join('')}</div></div>` : ''}
+      <form class="card" id="pwForm"><h2>${soc.hasPassword ? 'เปลี่ยนรหัสผ่าน' : 'ตั้งรหัสผ่าน'}</h2>
+        ${soc.hasPassword ? '' : '<p class="muted small" style="margin-top:0">บัญชีนี้เข้าสู่ระบบผ่านโซเชียล ตั้งรหัสผ่านไว้เพื่อโอนเงินในกระเป๋า และเข้าสู่ระบบด้วยเบอร์มือถือได้</p>'}
+        ${soc.hasPassword ? '<label class="field">รหัสผ่านปัจจุบัน<input name="current" type="password" autocomplete="current-password"></label>' : ''}
+        <label class="field">รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input name="password" type="password" autocomplete="new-password" minlength="8"></label>
+        <button class="btn btn-primary btn-block">บันทึกรหัสผ่าน</button></form>
+      <button class="btn btn-danger btn-block" id="logout">ออกจากระบบ</button>`;
+  };
+  await load();
+  $('acct')?.addEventListener('click', async (e) => {
+    if (e.target.id === 'logout') { if (confirm(`ออกจากระบบบัญชี ${S.user.name}?`)) logOut(); return; }
+    const u = e.target.closest('[data-unlink]'); if (!u) return;
+    if (!confirm(`ยกเลิกการเชื่อม ${SOCIAL_TH[u.dataset.unlink]}?`)) return;
+    try { await api(`/api/me/social/${u.dataset.unlink}/unlink`, {}); toast('ยกเลิกการเชื่อมแล้ว'); }
+    catch (err) { toast(err.status === 409 ? 'ตั้งรหัสผ่านก่อน ไม่อย่างนั้นจะไม่มีทางเข้าสู่ระบบบัญชีนี้' : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง', 4500); }
+    load();
+  });
+  $('acct')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try { await api('/api/me/password', { password: f.password.value, current: f.current?.value || undefined }); toast('บันทึกรหัสผ่านแล้ว'); load(); }
+    catch (err) { toast(AuthUI.ERR_TH[err.message] || (err.message === 'wrong password' ? 'รหัสผ่านปัจจุบันไม่ถูกต้อง' : 'บันทึกไม่สำเร็จ'), 4000); }
+  });
+}
+// Coming back from LINE / Google / Facebook: say what happened, then tidy the address bar.
+(function socialReturn() {
+  const q = new URLSearchParams(location.search);
+  const err = q.get('social_error'), ok = q.get('social');
+  if (!err && !ok) return;
+  const MSG = { cancelled: 'ยกเลิกการเข้าสู่ระบบแล้ว', taken: 'บัญชีโซเชียลนี้ผูกกับผู้ใช้อิ่มไวคนอื่นอยู่แล้ว', disabled: 'บัญชีนี้ถูกระงับ กรุณาติดต่อทีมงาน', failed: 'เข้าสู่ระบบไม่สำเร็จ ลองใหม่อีกครั้ง' };
+  setTimeout(() => toast(ok === 'linked' ? 'เชื่อมบัญชีแล้ว' : MSG[err] || MSG.failed, 4500), 300);
+  history.replaceState(null, '', location.pathname + location.hash);
+})();
 async function refreshBadge() {
   if (!S.user) return;
   const orders = await api('/api/me/orders').catch(() => []);

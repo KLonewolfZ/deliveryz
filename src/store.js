@@ -70,6 +70,10 @@ const MIGRATIONS = [
                                    created_at INTEGER NOT NULL, voided_at INTEGER, UNIQUE (promo_id, order_id));
    CREATE INDEX promo_redemptions_promo ON promo_redemptions(promo_id, status);
    CREATE INDEX promo_redemptions_order ON promo_redemptions(order_id);`,
+  // v7: social logins. One provider account belongs to one of our users; a user can link several.
+  `CREATE TABLE social_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT,
+                                   created_at INTEGER NOT NULL, last_login_at INTEGER, PRIMARY KEY (provider, subject));
+   CREATE INDEX social_identities_user ON social_identities(user_id);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -136,6 +140,11 @@ export class Store {
       redeemAdd: q('INSERT INTO promo_redemptions (promo_id, order_id, customer_id, amount, created_at) VALUES (?, ?, ?, ?, ?)'),
       redeemVoid: q("UPDATE promo_redemptions SET status = 'VOID', voided_at = ? WHERE order_id = ? AND status = 'ACTIVE'"),
       ordersByCustomer: q("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status NOT IN ('CANCELLED', 'NO_RIDER')"),
+      socialGet: q('SELECT * FROM social_identities WHERE provider = ? AND subject = ?'),
+      socialOf: q('SELECT provider, name, created_at, last_login_at FROM social_identities WHERE user_id = ? ORDER BY provider'),
+      socialAdd: q('INSERT INTO social_identities (provider, subject, user_id, name, created_at) VALUES (?, ?, ?, ?, ?)'),
+      socialSeen: q('UPDATE social_identities SET last_login_at = ?, name = COALESCE(?, name) WHERE provider = ? AND subject = ?'),
+      socialDel: q('DELETE FROM social_identities WHERE user_id = ? AND provider = ?'),
       ticketAdd: q('INSERT INTO support_tickets (user_id, topic, summary, order_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
       tickets: q('SELECT * FROM support_tickets WHERE (? IS NULL OR status = ?) ORDER BY id DESC LIMIT ?'),
       ticketOpenFor: q("SELECT COUNT(*) AS n FROM support_tickets WHERE user_id = ? AND status = 'OPEN'"),
@@ -215,6 +224,13 @@ export class Store {
   addRedemption(x) { this.st.redeemAdd.run(x.promoId, x.orderId, x.customerId ?? null, x.amount, x.createdAt); }
   voidRedemptions(orderId, now) { return this.st.redeemVoid.run(now, orderId).changes; }
   customerOrderCount(customerId) { return this.st.ordersByCustomer.get(customerId).n; }
+
+  // ---------- social logins ----------
+  socialIdentity(provider, subject) { return this.st.socialGet.get(provider, subject) ?? null; }
+  socialOf(userId) { return this.st.socialOf.all(userId).map((r) => ({ provider: r.provider, name: r.name, linkedAt: r.created_at, lastLoginAt: r.last_login_at })); }
+  linkSocial(provider, subject, userId, name, now) { this.st.socialAdd.run(provider, subject, userId, name ?? null, now); }
+  socialSeen(provider, subject, name, now) { this.st.socialSeen.run(now, name ?? null, provider, subject); }
+  unlinkSocial(userId, provider) { return this.st.socialDel.run(userId, provider).changes > 0; }
 
   addTicket(t) {
     const r = this.st.ticketAdd.run(t.userId, t.topic, t.summary, t.orderId || null, t.transcript ? toJson(t.transcript) : null, t.createdAt);

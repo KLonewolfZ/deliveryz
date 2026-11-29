@@ -37,6 +37,7 @@ export function normalizePhone(input) {
 function hashPassword(password, salt = randomBytes(16).toString('hex')) {
   return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
 }
+const validPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 200;
 function checkPassword(password, salt, hash) {
   const a = scryptSync(String(password), salt, 64);
   const b = Buffer.from(hash, 'hex');
@@ -89,15 +90,16 @@ export class Auth {
   publicUser(u) {
     if (!u) return null;
     const { id, role, phone, name, status, riderCode, vehiclePlate, restaurantId, createdAt } = u;
-    return { id, role, phone, name, status, riderCode, vehiclePlate, restaurantId, createdAt };
+    return { id, role, phone, name, status, riderCode, vehiclePlate, restaurantId, createdAt, hasPassword: !!u.hash };
   }
 
   /** Create an account. Validates everything; used by signup, admin and demo seeding. */
-  createUser({ role, phone, password, name, status = 'active', riderCode, vehiclePlate, restaurantId }) {
+  createUser({ role, phone, password, name, status = 'active', riderCode, vehiclePlate, restaurantId, passwordless = false }) {
     if (!ROLES.includes(role)) throw new AuthError(400, 'unknown role');
     const p = normalizePhone(phone);
     if (!p || (p === 'admin' && role !== 'admin')) throw new AuthError(400, 'invalid phone', 'phone');
-    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new AuthError(400, 'password must be at least 8 characters', 'password');
+    // Social-login customers may start without a password (they set one before sending money).
+    if (passwordless ? role !== 'customer' : !validPassword(password)) throw new AuthError(400, 'password must be at least 8 characters', 'password');
     const cleanName = String(name ?? '').trim().slice(0, 60);
     if (!cleanName) throw new AuthError(400, 'name required', 'name');
     if (this.find(role, p)) throw new AuthError(409, 'phone already registered', 'phone');
@@ -107,7 +109,7 @@ export class Auth {
       if (code && this.byRiderCode(code)) throw new AuthError(409, 'rider code taken');
       while (!code || this.byRiderCode(code)) code = `RD${String(Math.floor(1000 + Math.random() * 9000))}`;
     }
-    const { salt, hash } = hashPassword(password);
+    const { salt, hash } = passwordless ? { salt: null, hash: null } : hashPassword(password);
     const user = { id: randomUUID(), role, phone: p, name: cleanName, salt, hash, status, createdAt: this.now(),
                    ...(role === 'rider' ? { riderCode: code, vehiclePlate: String(vehiclePlate ?? '').trim().slice(0, 20) } : {}),
                    ...(role === 'merchant' ? { restaurantId } : {}) };
@@ -153,10 +155,19 @@ export class Auth {
    * Shares the login lockout: 5 wrong passwords lock the account for 10 minutes everywhere.
    */
   confirmPassword(user, password) {
+    if (!user.hash) throw new AuthError(409, 'set a password first', 'no_password');
     const key = this.#failKey('acct', `${user.role}:${user.phone}`);
     if (this.#locked(key)) throw new AuthError(429, 'too many attempts, try again later');
     if (!checkPassword(String(password ?? ''), user.salt, user.hash)) { this.#fail(key); throw new AuthError(401, 'wrong password', 'password'); }
     this.fails.delete(key);
+  }
+
+  /** Set a first password (social-login accounts) or change it (needs the current one). */
+  setPassword(user, password, current) {
+    if (user.hash) this.confirmPassword(user, current);
+    if (!validPassword(password)) throw new AuthError(400, 'password must be at least 8 characters', 'password');
+    Object.assign(user, hashPassword(password));
+    this.store?.saveUser(user);
   }
 
   /** Simple sliding-window counter for things like recipient lookups. True when over the limit. */

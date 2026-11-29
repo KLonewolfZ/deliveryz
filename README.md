@@ -26,6 +26,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
 - `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
+- `src/social.js` – social login for customers: LINE, Google, Facebook (OAuth 2.0 / OpenID Connect)
 - `src/promotions.js` – promotions and discount codes (restaurant- or platform-funded), limits, stacking
 - `src/ai.js` – AI features with Claude: food assistant, review summaries, help chat
 - `src/notify.js` – customer notifications: inbox, live WebSocket alert, Web Push (VAPID)
@@ -73,6 +74,33 @@ and get refunds back instantly.
 > **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
 > is a technical prototype: get legal advice before taking real money into wallets.
+
+## Social login (LINE / Google / Facebook)
+`src/social.js`. Customers can sign in with LINE, Google or Facebook as well as phone + password. A
+button only appears for a provider whose keys are set:
+
+| Provider | Environment variables | Register this callback URL with the provider |
+|---|---|---|
+| LINE Login | `LINE_CHANNEL_ID`, `LINE_CHANNEL_SECRET` | `https://<your domain>/api/auth/social/line/callback` |
+| Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://<your domain>/api/auth/social/google/callback` |
+| Facebook Login | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `https://<your domain>/api/auth/social/facebook/callback` |
+
+Set `PUBLIC_URL=https://<your domain>` in production so the callback URL does not depend on the request.
+
+How it works:
+- **First login** with a provider: the customer adds a mobile number (riders call it). A new number
+  creates an account without a password. A number that already has an account is attached **only after
+  entering that account's password**, so nobody can take over an account by typing someone's phone.
+- **Next logins**: straight in. Linking and unlinking from "บัญชีของฉัน" (account page); the last way to
+  sign in cannot be removed until a password is set.
+- **Sending wallet money needs a password**, so social-only accounts are asked to set one first.
+- Security: `state` kept server-side and in an HttpOnly cookie (the same browser must finish the login,
+  once, within 10 minutes), PKCE for LINE and Google, OpenID `nonce`. LINE's id_token signature is
+  checked with the channel secret; Google's id_token comes straight from Google's token endpoint over
+  TLS; Facebook's profile is fetched with `appsecret_proof`. Issuer, audience and expiry are checked.
+  Logins only redirect back into `/customer/`.
+- Not included: Sign in with Apple (needs a paid Apple developer account and a signed client secret),
+  social login for riders and restaurants, verifying the phone number by SMS.
 
 ## Promotions and discount codes (โปรโมชัน / โค้ดส่วนลด)
 `src/promotions.js`. Restaurants run their own (restaurant app → โปรโมชัน) and pay for them; the platform

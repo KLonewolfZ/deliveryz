@@ -50,6 +50,14 @@
   .au-link { border:0; background:none; color:var(--muted, #5f6b76); font:inherit; font-size:14px; text-decoration:underline; cursor:pointer; min-height:44px; }
   .au-demo { font-size:13px; color:var(--muted, #5f6b76); border:1px dashed var(--line, #e3e7eb); border-radius:12px; padding:10px 12px; }
   .au-demo code { font-size:13px; background:var(--surface, var(--panel, #f4f6f8)); padding:1px 5px; border-radius:5px; }
+  .au-social { display:flex; flex-direction:column; gap:10px; }
+  .au-social a { min-height:50px; border-radius:14px; display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700; text-decoration:none; font-size:16px; }
+  .au-social i { font-style:normal; width:26px; height:26px; border-radius:7px; display:grid; place-items:center; font-weight:800; font-size:14px; }
+  .au-social .line { background:#06c755; color:#fff; } .au-social .line i { background:#fff; color:#06c755; }
+  .au-social .google { background:var(--card, #fff); color:var(--ink, #1d2127); border:1px solid var(--line, #e3e7eb); } .au-social .google i { background:#4285f4; color:#fff; }
+  .au-social .facebook { background:#1877f2; color:#fff; } .au-social .facebook i { background:#fff; color:#1877f2; }
+  .au-or { display:flex; align-items:center; gap:10px; color:var(--muted, #5f6b76); font-size:13px; }
+  .au-or::before, .au-or::after { content:''; flex:1; height:1px; background:var(--line, #e3e7eb); }
   .au-fine { font-size:12px; color:var(--muted, #5f6b76); text-align:center; }`;
   let styled = false;
   function style() { if (styled) return; styled = true; const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); }
@@ -66,8 +74,20 @@
     try { const r = await call(`/api/auth/me?role=${role}`); return r.user ? r : null; } catch { return null; }
   }
 
-  function require(role, opts = {}) {
+  // Social sign-in (customers): buttons for the providers the server has keys for.
+  let providers = null;
+  const socialProviders = () => (providers ??= call('/api/auth/social/providers').then((r) => r.providers).catch(() => []));
+  const ICON = { line: 'L', google: 'G', facebook: 'f' };
+  /** "Continue with LINE" links. They leave the page; the server brings the customer back to `next`. */
+  function socialButtons(list, next = location.pathname + location.hash) {
+    if (!list.length) return '';
+    return `<div class="au-social">${list.map((p) => `<a class="${p.id}" href="/api/auth/social/${p.id}/start?next=${encodeURIComponent(next)}"><i aria-hidden="true">${ICON[p.id] ?? ''}</i>ดำเนินการต่อด้วย ${esc(p.name)}</a>`).join('')}</div>
+      <div class="au-or">หรือใช้เบอร์มือถือ</div>`;
+  }
+
+  async function require(role, opts = {}) {
     style();
+    const social = role === 'customer' ? await socialProviders() : [];
     return new Promise((resolve, reject) => {
       let mode = 'login';
       const wrap = document.createElement('div');
@@ -86,6 +106,7 @@
           ${opts.signup ? `<div class="au-tabs" role="tablist"><button type="button" role="tab" data-mode="login" aria-selected="${!signup}">เข้าสู่ระบบ</button>
             <button type="button" role="tab" data-mode="signup" aria-selected="${signup}">สมัครใหม่</button></div>` : ''}
           ${msg ? `<div class="${kind === 'ok' ? 'au-ok' : 'au-err'}" role="alert">${esc(msg)}</div>` : ''}
+          ${socialButtons(social)}
           ${signup ? `<label>ชื่อ-นามสกุล<input name="name" autocomplete="name" maxlength="60" required></label>` : ''}
           <label>${isAdmin ? 'ชื่อผู้ใช้' : 'เบอร์มือถือ'}<input name="phone" ${isAdmin ? 'autocomplete="username" value="admin"' : 'type="tel" inputmode="tel" autocomplete="tel" placeholder="08x xxx xxxx"'} required></label>
           <label>รหัสผ่าน<span class="au-pw"><input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" minlength="${signup ? 8 : 1}" required>
@@ -97,7 +118,7 @@
           ${opts.demo && !signup ? `<div class="au-demo">${opts.demo}</div>` : ''}
           <div class="au-fine">การเข้าสู่ระบบถือว่าคุณยอมรับเงื่อนไขการใช้งาน · <a href="/" style="color:inherit">หน้าแรก</a></div>
         </form>`;
-        wrap.querySelector(signup ? '[name=name]' : '[name=phone]')?.focus({ preventScroll: true });
+        if (!social.length) wrap.querySelector(signup ? '[name=name]' : '[name=phone]')?.focus({ preventScroll: true });
       };
       wrap.addEventListener('click', (e) => {
         const t = e.target.closest('[data-mode]');
@@ -136,5 +157,5 @@
 
   async function logout(role) { try { await call('/api/auth/logout', { role }); } catch {} }
 
-  window.AuthUI = { me, require, logout, BRAND };
+  window.AuthUI = { me, require, logout, BRAND, socialProviders, ERR_TH };
 })();
