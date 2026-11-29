@@ -31,6 +31,8 @@
 //   POST /api/payments/webhook      { ref, amount, status: "paid", transactionId }  header x-signature: sha256=<HMAC>
 //   GET  /api/ai/status · POST /api/ai/recommend { request, dropoff? } · POST /api/ai/support { message, history }
 //   GET  /api/restaurants/:id/review-summary   AI summary of reviews (public)  · GET /api/merchant/review-summary (+ tips)
+//   GET  /api/restaurants/:id/promos · POST /api/promotions/preview { restaurantId, items, dropoff, quoteId?, code? }
+//   POST /api/orders accepts promoCode; GET/POST /api/merchant/promotions[/:id] (own shop) · /api/admin/promotions[/:id] (platform, all)
 //   GET  /api/me/orders             my orders, newest first
 //   GET  /api/orders/:id            owner, the restaurant, the assigned rider, or admin
 //   POST /api/orders/:id/cancel     owner, before a rider accepts
@@ -66,6 +68,7 @@ import { Store } from './store.js';
 import { attachStore } from './persistence.js';
 import { Notifier } from './notify.js';
 import { AI, AIError } from './ai.js';
+import { Promotions, PromoError } from './promotions.js';
 import QRCode from 'qrcode';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -77,6 +80,12 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   const payments = new Payments({ now: dispatcherOptions.now, ...paymentConfig, wallets });
   const notifier = new Notifier({ store: ledger, now: dispatcherOptions.now, ...notifyConfig });
   const dispatcher = new Dispatcher({ ...dispatcherOptions, payments });
+  const promotions = new Promotions({ store: ledger, now: () => dispatcher.now() });
+  // "First order" promotions: no earlier order that went ahead (cancelled ones do not count).
+  const isFirstOrder = (uid) => ![...dispatcher.orders.values()].some((o) => o.customerId === uid && !['CANCELLED', 'NO_RIDER'].includes(o.status))
+    && ledger.customerOrderCount(uid) === 0;
+  // Promotion uses come back when an order is cancelled or finds no rider.
+  dispatcher.on('order:update', (o) => { if (o.discount && ['CANCELLED', 'NO_RIDER'].includes(o.status) && !ledger.closed) promotions.release(o.id); });
   // Restore first (no events), then start writing every change through to the database.
   const restored = store ? dispatcher.restore(store.loadState({ now: dispatcher.now() })) : null;
   if (store) attachStore(dispatcher, store);
@@ -237,7 +246,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       if (req.method === 'GET' && p === '/api/restaurants') {
         return json(res, 200, RESTAURANTS.map((r) => {
           const m = dispatcher.merchants.get(r.id);
-          return { ...r, open: m ? m.open : true, usesApp: !!m, rating: dispatcher.ratings.restaurantSummary(r.id) };
+          return { ...r, open: m ? m.open : true, usesApp: !!m, rating: dispatcher.ratings.restaurantSummary(r.id), promos: promotions.visibleFor(r.id) };
         }));
       }
       if (req.method === 'GET' && p === '/api/rating-tags') return json(res, 200, TAGS);
@@ -245,6 +254,45 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       if (rv && req.method === 'GET') {
         if (!restaurantById(rv[1])) return json(res, 404, { error: 'unknown restaurant' });
         return json(res, 200, { rating: dispatcher.ratings.restaurantSummary(rv[1]), reviews: dispatcher.ratings.restaurantReviews(rv[1]) });
+      }
+      // ----- promotions -----
+      const rp = p.match(/^\/api\/restaurants\/([\w-]+)\/promos$/);
+      if (rp && req.method === 'GET') {
+        if (!restaurantById(rp[1])) return json(res, 404, { error: 'unknown restaurant' });
+        return json(res, 200, promotions.visibleFor(rp[1]));
+      }
+      if (req.method === 'POST' && p === '/api/promotions/preview') {
+        const me = need('customer'); if (!me) return;
+        const body = await readBody(req);
+        const r = restaurantById(body.restaurantId);
+        if (!r) return json(res, 404, { error: 'unknown restaurant' });
+        // trying codes is limited, so codes cannot be guessed by brute force
+        if (body.code && auth.rateLimited(`promo:${me.id}`, 30, 10 * 60_000)) return json(res, 429, { error: 'ลองโค้ดบ่อยเกินไป รอสักครู่' });
+        const items = priceItems(r, Array.isArray(body.items) ? body.items.slice(0, 30) : []);
+        const d = body.dropoff;
+        if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lng)) return json(res, 400, { error: 'dropoff needs lat/lng' });
+        const pickup = { lat: r.lat, lng: r.lng };
+        const q = (body.quoteId && dispatcher.pricing.peek(String(body.quoteId), pickup, d)) || dispatcher.quote({ pickup, dropoff: d });
+        const subtotal = items.reduce((s2, i) => s2 + i.price * i.qty, 0);
+        const ev = promotions.evaluate({ customerId: me.id, restaurantId: r.id, subtotal, fee: q.fee, code: body.code, firstOrder: isFirstOrder(me.id) });
+        return json(res, 200, { subtotal, fee: q.fee, quoteId: q.id, discount: ev, total: Math.max(0, Math.round((subtotal + q.fee - ev.total) * 100) / 100),
+          available: promotions.visibleFor(r.id) });
+      }
+      const mp = p.match(/^\/api\/(merchant|admin)\/promotions(?:\/(pro_[\w-]+))?$/);
+      if (mp) {
+        const me = need(mp[1] === 'merchant' ? 'merchant' : 'admin'); if (!me) return;
+        const owner = mp[1] === 'merchant' ? merchantRestaurant(me)?.id : 'platform';
+        if (!owner) return json(res, 404, { error: 'unknown restaurant' });
+        try {
+          if (req.method === 'GET' && !mp[2]) return json(res, 200, promotions.list(mp[1] === 'admin' ? '*' : owner));
+          if (req.method === 'POST' && !mp[2]) return json(res, 201, promotions.create(owner, await readBody(req), me.id));
+          // admins may pause any promotion (e.g. one being abused); restaurants only their own
+          if (req.method === 'POST' && mp[2]) return json(res, 200, promotions.update(mp[2], mp[1] === 'admin' ? '*' : owner, await readBody(req)));
+        } catch (err) {
+          if (err instanceof PromoError) return json(res, err.code, { error: err.message });
+          throw err;
+        }
+        return json(res, 405, { error: 'method not allowed' });
       }
       // ----- AI (Claude) -----
       if (req.method === 'GET' && p === '/api/ai/status') return json(res, 200, { enabled: ai.enabled });
@@ -344,8 +392,18 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         }
         // One transaction: the wallet debit and the order are saved together or not at all.
         const order = ledger.transaction(() => {
+          const code = typeof body.promoCode === 'string' ? body.promoCode.slice(0, 32) : null;
+          const firstOrder = isFirstOrder(me.id);
           const o = dispatcher.createOrder({ dropoff: body.dropoff, note: body.note, quoteId: body.quoteId, paymentMethod: body.paymentMethod ?? 'cash',
-            customerId: me.id, restaurantId: r.id, pickup: { lat: r.lat, lng: r.lng }, restaurant: r.name, items });
+            customerId: me.id, restaurantId: r.id, pickup: { lat: r.lat, lng: r.lng }, restaurant: r.name, items,
+            applyDiscount: (order) => {
+              const ev = promotions.evaluate({ customerId: me.id, restaurantId: r.id, subtotal: order.subtotal, fee: order.price.fee, code, firstOrder });
+              // a code the customer typed that no longer works stops the order: never charge more than they were shown
+              if (ev.code && !ev.code.ok && !ev.code.better) throw new PromoError(409, `โค้ด ${ev.code.code}: ${ev.code.message}`);
+              if (!ev.lines.length) return null;
+              promotions.redeem(order.id, me.id, ev);
+              return { total: ev.total, lines: ev.lines };
+            } });
           if (key) dispatcher.orders.get(o.id).idempotencyKey = key;
           return o;
         });
@@ -567,7 +625,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       json(res, 404, { error: 'not found' });
     } catch (err) {
       if (err instanceof AuthError) return json(res, err.code, { error: err.message, field: err.detail });
-      if (err instanceof PaymentError || err instanceof WalletError) return json(res, err.code, { error: err.message });
+      if (err instanceof PaymentError || err instanceof WalletError || err instanceof PromoError) return json(res, err.code, { error: err.message });
       json(res, 400, { error: err.message });
     }
   });
@@ -675,7 +733,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   });
 
   return {
-    server, dispatcher, auth, payments, wallets, notifier, store, restored, ai, ledger,
+    server, dispatcher, auth, payments, wallets, notifier, store, restored, ai, ledger, promotions,
     listen: (port = 3000) => new Promise((r) => server.listen(port, () => r(server.address().port))),
     close: () => new Promise((r) => {
       dispatcher.shutdown();
@@ -700,6 +758,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     notify: { subject: process.env.VAPID_SUBJECT || undefined }, ai: AI.fromEnv(),
     payments: { promptPayId: process.env.PROMPTPAY_ID || undefined, accountName: process.env.PROMPTPAY_NAME || undefined,
                 webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || null, allowSimulate: demo } });
+  // Demo promotions, created once on an empty database so the apps have something to show.
+  if (demo && !store.promos().length) {
+    app.promotions.create('platform', { name: 'ส่งฟรีออเดอร์แรก', kind: 'free_delivery', firstOrderOnly: true }, 'demo');
+    app.promotions.create('platform', { name: 'อิ่มไวลด 40', kind: 'amount', value: 40, minSubtotal: 200, code: 'IMWAI40', public: true, perCustomer: 1 }, 'demo');
+    app.promotions.create('somtam-silom', { name: 'ส้มตำลด 10%', kind: 'percent', value: 10, maxDiscount: 30, minSubtotal: 100 }, 'demo');
+    app.promotions.create('padthai-banthat', { name: 'ผัดไทยลด 25', kind: 'amount', value: 25, code: 'PADTHAI25', public: true, perCustomer: 2 }, 'demo');
+  }
   const port = await app.listen(Number(process.env.PORT) || 3000);
   console.log(`database ${store.path} (schema v${store.version}): ${Object.entries(store.counts()).map(([k, v]) => `${v} ${k}`).join(', ')}; resumed ${app.restored.resumed} unfinished orders`);
   const stop = async (sig) => { console.log(`${sig}: closing`); await app.close(); store.close(); process.exit(0); };

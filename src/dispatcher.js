@@ -41,6 +41,9 @@ export const DEFAULTS = {
   ...BATCH_DEFAULTS,
 };
 
+/** What the customer pays: food + delivery fee - discounts (never below zero). */
+export const orderTotal = (o) => Math.max(0, Math.round((o.subtotal + (o.price?.fee ?? 0) - (o.discount?.total ?? 0)) * 100) / 100);
+
 export class Dispatcher extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -182,7 +185,7 @@ export class Dispatcher extends EventEmitter {
   // ---------- orders ----------
 
   createOrder({ pickup, dropoff, customerId = null, restaurant = null, restaurantId = null, quoteId = null,
-                items = [], note = null, paymentMethod = 'cash' }) {
+                items = [], note = null, paymentMethod = 'cash', applyDiscount = null }) {
     if (!['cash', 'promptpay', 'wallet'].includes(paymentMethod)) throw new Error('unknown payment method');
     for (const p of [pickup, dropoff]) {
       if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) throw new Error('pickup and dropoff need lat/lng');
@@ -208,8 +211,10 @@ export class Dispatcher extends EventEmitter {
     // If anything below fails (wallet too low, the database refusing a write), the caller's transaction
     // rolls the money back; this takes the half-made order out of memory so both sides agree.
     try {
+      // Promotions are priced on the final delivery fee; the caller records the uses in the same transaction.
+      order.discount = applyDiscount ? applyDiscount(order) : null;
       const payment = this.payments.create(order, paymentMethod); // wallet: throws 402 if the balance is short
-      if (paymentMethod === 'promptpay') {
+      if (payment.status === 'PENDING') { // PromptPay (a fully discounted order has nothing to pay)
         // Nobody (restaurant, riders) sees the order until the money is in.
         order.status = 'AWAITING_PAYMENT';
         this.#log(order, 'AWAITING_PAYMENT', { paymentId: payment.id });
@@ -714,9 +719,10 @@ export class Dispatcher extends EventEmitter {
   publicOrder(o) {
     const { id, status, pickup, dropoff, riderId, jobId, etaMin, stopsBefore, riderLocation,
             createdAt, restaurant, history, price, restaurantKey, items, note, subtotal, prepMin, readyAt,
-            foodReady, cancelReason, acceptBy, etaToPickupMin, dispatchAt } = o;
+            foodReady, cancelReason, acceptBy, etaToPickupMin, dispatchAt, discount = null } = o;
     return { id, status, pickup, dropoff, riderId, jobId, etaMin, stopsBefore, riderLocation,
-             createdAt, restaurant, offer: o.offer ?? null, history, price, restaurantKey, items, note, subtotal,
+             createdAt, restaurant, offer: o.offer ?? null, history, price, restaurantKey, items, note, subtotal, discount,
+             total: orderTotal(o),
              prepMin, readyAt, foodReady, cancelReason, acceptBy, etaToPickupMin, dispatchAt,
              rated: this.ratings.has(id), restaurantLateMin: this.restaurantLateMin(o), releasedAt: o.releasedAt,
              payment: (({ id: pid, method, status: ps, amount, ref, refundedTo = null } = {}) => pid ? { id: pid, method, status: ps, amount, ref, refundedTo } : null)(this.payments.forOrder(id) ?? {}) };

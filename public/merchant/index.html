@@ -80,11 +80,18 @@
     .board { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; align-items:start; }
     .col, .col.active { display:flex; }
     .col h2 { display:block; }
-    .col[data-col="done"], .col[data-col="reviews"] { grid-column: 1 / -1; }
+    .col[data-col="done"], .col[data-col="reviews"], .col[data-col="promos"] { grid-column: 1 / -1; }
     .col[data-col="done"] .list { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; }
   }
 
   /* ---------- tickets ---------- */
+  .pform { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:10px; }
+  .pform label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  .pform input, .pform select { min-height:44px; padding:0 10px; border:1px solid var(--line); border-radius:10px; font:inherit; font-size:15px; background:var(--bg); color:var(--ink); }
+  .pform .check { flex-direction:row; align-items:center; gap:8px; }
+  .pform .check input { min-height:auto; width:20px; height:20px; }
+  .pstate { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--surface); }
+  .pstate.LIVE { background:var(--accent); color:var(--accent-ink); }
   .ticket { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; box-shadow:var(--shadow); display:flex; flex-direction:column; gap:10px; }
   .ticket.new { border:2px solid var(--warn); background:linear-gradient(var(--warn-soft), var(--card) 60px); }
   .ticket.late .timer { color:var(--danger); }
@@ -165,6 +172,7 @@
     <button role="tab" data-col="ready" aria-selected="false">รอไรเดอร์<span class="count" id="cReady">0</span></button>
     <button role="tab" data-col="done" aria-selected="false">เสร็จแล้ว</button>
     <button role="tab" data-col="reviews" aria-selected="false">รีวิว</button>
+    <button role="tab" data-col="promos" aria-selected="false">โปรโมชัน</button>
   </div>
 
   <div class="board" id="board">
@@ -173,6 +181,24 @@
     <section class="col" data-col="ready"><h2>อาหารพร้อม · รอไรเดอร์</h2><div class="list" id="colReady"></div></section>
     <section class="col" data-col="done"><h2>เสร็จแล้ววันนี้</h2><div class="list" id="colDone"></div></section>
     <section class="col" data-col="reviews"><h2>รีวิวจากลูกค้า</h2><div class="list" id="colReviews"></div></section>
+    <section class="col" data-col="promos"><h2>โปรโมชันของร้าน</h2><div class="list" id="colPromos">
+      <form class="ticket" id="promoForm"><b>สร้างโปรโมชันใหม่</b>
+        <div class="pform">
+          <label>ชื่อโปร<input name="name" maxlength="60" required placeholder="เช่น ลดต้อนรับลูกค้าใหม่"></label>
+          <label>ประเภท<select name="kind"><option value="percent">ลดเป็น %</option><option value="amount">ลดเป็นบาท</option><option value="free_delivery">ร้านออกค่าส่งให้</option></select></label>
+          <label><span id="valLabel">ส่วนลด (%)</span><input name="value" type="number" min="1" inputmode="numeric" placeholder="10"></label>
+          <label id="capWrap">ลดสูงสุด (บาท)<input name="maxDiscount" type="number" min="1" inputmode="numeric" placeholder="ไม่จำกัด"></label>
+          <label>สั่งขั้นต่ำ (บาท)<input name="minSubtotal" type="number" min="1" inputmode="numeric" placeholder="ไม่มี"></label>
+          <label>โค้ด (เว้นว่าง = ลดอัตโนมัติ)<input name="code" maxlength="16" placeholder="เช่น SOMTAM20" style="text-transform:uppercase"></label>
+          <label>หมดเขต<input name="endsAt" type="date"></label>
+          <label>จำนวนสิทธิ์ทั้งหมด<input name="totalLimit" type="number" min="1" inputmode="numeric" placeholder="ไม่จำกัด"></label>
+          <label>ใช้ได้ต่อคน<input name="perCustomer" type="number" min="1" inputmode="numeric" placeholder="โค้ด: 1 ครั้ง"></label>
+          <label class="check"><input type="checkbox" name="public" checked>แสดงโค้ดให้ลูกค้าเห็นในแอป</label>
+          <label class="check"><input type="checkbox" name="firstOrderOnly">เฉพาะออเดอร์แรกของลูกค้า</label>
+        </div>
+        <div class="muted" style="font-size:13px">ร้านเป็นผู้ออกส่วนลดนี้ ยอดที่ร้านได้รับจะหักส่วนลดออก ลูกค้าใช้โปรจากร้านได้ 1 โปรต่อออเดอร์ (ระบบเลือกที่คุ้มที่สุดให้)</div>
+        <button class="btn btn-primary" id="promoCreate">สร้างโปรโมชัน</button></form>
+      <div id="promoList" class="list"></div></div></section>
   </div>
 </section>
 
@@ -231,17 +257,19 @@ function onMessage(type, data) {
   if (type === 'merchant:state') {
     S.restaurant = data.restaurant; S.merchant = data.merchant; S.offset = data.serverNow - Date.now();
     S.orders = new Map(data.orders.map((o) => [o.id, o]));
-    S.rating = data.rating; S.reviews = data.reviews || [];
+    S.rating = data.rating; S.reviews = data.reviews || []; loadPromos();
     $('hdrName').textContent = data.restaurant.name;
     renderSettings(); render();
   } else if (type === 'order:new') {
     S.orders.set(data.id, data); render();
+    if (data.discount) loadPromos(); // a promotion was used: refresh the counters
     if (data.status === 'PENDING_RESTAURANT') { ring(true); toast(`ออเดอร์ใหม่ #${data.id} · ${data.items.reduce((n, i) => n + i.qty, 0)} รายการ`); }
     else toast(`รับออเดอร์ #${data.id} อัตโนมัติ · ${data.prepMin ?? S.merchant?.defaultPrepMin} นาที`);
   } else if (type === 'order:update') {
     const prev = S.orders.get(data.id);
     S.orders.set(data.id, data);
     if (prev && prev.status !== data.status) {
+      if (data.discount && ['CANCELLED', 'NO_RIDER'].includes(data.status)) loadPromos(); // the use was given back
       if (data.status === 'CANCELLED' && data.cancelReason === 'restaurant_timeout') toast(`ออเดอร์ #${data.id} ถูกยกเลิก เพราะไม่ได้กดรับทันเวลา`, 5000);
       if (data.status === 'PICKED_UP') toast(`ไรเดอร์ ${data.riderId} รับออเดอร์ #${data.id} แล้ว`);
       if (data.status === 'NO_RIDER') toast(`ออเดอร์ #${data.id} หาไรเดอร์ไม่ได้`, 5000);
@@ -302,11 +330,58 @@ function column(o) {
   if (FINAL.includes(o.status) || o.status === 'PICKED_UP') return 'done';
   return o.foodReady ? 'ready' : 'cooking';
 }
+/** Discounts this restaurant pays for (platform promotions do not reduce what the shop receives). */
+const shopDiscount = (o) => Math.round((o.discount?.lines ?? []).filter((l) => l.funder === 'restaurant').reduce((a, l) => a + l.amount, 0) * 100) / 100;
+
+// ---------------- promotions ----------------
+const STATE_TH = { LIVE: 'ใช้งานอยู่', PAUSED: 'หยุดชั่วคราว', SCHEDULED: 'ยังไม่เริ่ม', ENDED: 'หมดเขต', USED_UP: 'สิทธิ์หมด' };
+async function loadPromos() {
+  try {
+    const list = await (await fetch('/api/merchant/promotions')).json();
+    $('promoList').innerHTML = list.length ? list.map((p) => `<article class="ticket"><div style="display:flex; justify-content:space-between; gap:8px; align-items:center">
+        <b>${esc(p.name)}</b><span class="pstate ${p.state}">${STATE_TH[p.state] ?? p.state}</span></div>
+      <div>${esc(p.label)}${p.code ? ` · โค้ด <b>${esc(p.code)}</b>${p.public ? '' : ' (ไม่แสดงในแอป)'}` : ' · อัตโนมัติ'}${p.firstOrderOnly ? ' · ออเดอร์แรก' : ''}</div>
+      <div class="muted" style="font-size:13px">ใช้ไป ${p.uses}${p.totalLimit ? `/${p.totalLimit}` : ''} ครั้ง · ร้านออกส่วนลดไป ฿${p.discountGiven.toLocaleString('th-TH')}${p.endsAt ? ` · หมดเขต ${new Date(p.endsAt).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}</div>
+      ${['ENDED'].includes(p.state) ? '' : `<button class="btn btn-ghost" data-toggle="${p.id}" data-active="${p.active}">${p.active ? 'หยุดโปรนี้' : 'เปิดใช้อีกครั้ง'}</button>`}</article>`).join('')
+      : '<div class="muted">ยังไม่มีโปรโมชัน ลองสร้างส่วนลดเพื่อดึงลูกค้าใหม่ในช่วงร้านว่าง</div>';
+  } catch {}
+}
+function syncPromoForm() {
+  const kind = $('promoForm').kind.value;
+  $('valLabel').textContent = kind === 'percent' ? 'ส่วนลด (%)' : kind === 'amount' ? 'ส่วนลด (บาท)' : 'ออกค่าส่งให้สูงสุด (บาท, ว่าง = ทั้งหมด)';
+  $('capWrap').style.display = kind === 'percent' ? '' : 'none';
+}
+$('promoForm').kind.addEventListener('change', syncPromoForm);
+$('promoForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, v = (n) => f[n].value.trim();
+  const body = { name: v('name'), kind: v('kind'), value: v('value') || null, maxDiscount: v('maxDiscount') || null, minSubtotal: v('minSubtotal') || null,
+    code: v('code') || null, public: f.public.checked, firstOrderOnly: f.firstOrderOnly.checked,
+    endsAt: v('endsAt') ? new Date(`${v('endsAt')}T23:59:59+07:00`).getTime() : null, totalLimit: v('totalLimit') || null, perCustomer: v('perCustomer') || null };
+  for (const k of ['value', 'maxDiscount', 'minSubtotal', 'totalLimit', 'perCustomer']) if (body[k] != null) body[k] = Number(body[k]);
+  $('promoCreate').disabled = true;
+  try {
+    const r = await fetch('/api/merchant/promotions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) { toast(d.error || 'สร้างไม่สำเร็จ', 4000); return; }
+    toast(`สร้างโปร "${d.name}" แล้ว ลูกค้าเห็นทันที`); f.reset(); f.public.checked = true; syncPromoForm(); loadPromos();
+  } finally { $('promoCreate').disabled = false; }
+});
+$('promoList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-toggle]'); if (!b) return;
+  b.disabled = true;
+  await fetch(`/api/merchant/promotions/${b.dataset.toggle}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ active: b.dataset.active !== 'true' }) });
+  loadPromos();
+});
+syncPromoForm();
+
 function itemsHtml(o) {
   return `<ul class="items">${o.items.map((i) => `<li><span class="q">${i.qty}×</span><span class="n">${esc(i.name)}${i.note ? `<span class="note">${esc(i.note)}</span>` : ''}</span><span class="num">฿${i.price * i.qty}</span></li>`).join('')}</ul>
     ${o.note ? `<div class="cnote"><b>หมายเหตุลูกค้า:</b> ${esc(o.note)}</div>` : ''}
     <div class="total"><span>รวม ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ</span><span class="num">฿${o.subtotal}</span></div>
-    ${o.payment ? `<div class="muted" style="font-size:13px">${{ promptpay: 'ลูกค้าชำระแล้วผ่านพร้อมเพย์', wallet: 'ลูกค้าชำระแล้วผ่านกระเป๋าเงิน', cash: 'เงินสด · ไรเดอร์เก็บจากลูกค้า' }[o.payment.method]}</div>` : ''}`;
+    ${shopDiscount(o) ? `<div class="muted" style="font-size:13px; display:flex; justify-content:space-between"><span>ส่วนลดจากร้าน (${esc(o.discount.lines.filter((l) => l.funder === 'restaurant').map((l) => l.name).join(', '))})</span><span class="num">−฿${shopDiscount(o)}</span></div>
+      <div style="display:flex; justify-content:space-between; font-weight:700"><span>ร้านได้รับ</span><span class="num">฿${o.subtotal - shopDiscount(o)}</span></div>` : ''}
+    ${o.payment ? `<div class="muted" style="font-size:13px">${{ promptpay: 'ลูกค้าชำระแล้วผ่านพร้อมเพย์', wallet: 'ลูกค้าชำระแล้วผ่านกระเป๋าเงิน', cash: 'เงินสด · ไรเดอร์เก็บจากลูกค้า', promo: 'ส่วนลดครอบคลุมทั้งหมด ลูกค้าไม่ต้องจ่าย' }[o.payment.method]}</div>` : ''}`;
 }
 function riderHtml(o) {
   const eta = S.riderEta.get(o.id)?.etaToPickupMin ?? o.etaToPickupMin;
@@ -352,7 +427,7 @@ function ticket(o) {
   const label = o.status === 'PICKED_UP' ? ['ไรเดอร์รับแล้ว', 'ok'] : o.status === 'DELIVERED' ? ['ส่งถึงลูกค้าแล้ว', 'ok']
     : o.status === 'NO_RIDER' ? ['หาไรเดอร์ไม่ได้', 'bad'] : [CANCEL_TH[o.cancelReason] ?? 'ยกเลิก', 'bad'];
   return `<article class="ticket done-ticket">${head}
-    <div style="display:flex; justify-content:space-between; gap:8px"><span class="status ${label[1]}">${label[0]}</span><span class="num">฿${o.subtotal}</span></div>
+    <div style="display:flex; justify-content:space-between; gap:8px"><span class="status ${label[1]}">${label[0]}</span><span class="num">฿${o.subtotal - shopDiscount(o)}</span></div>
     <div class="muted" style="font-size:13px">${o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(', ')}${o.riderId ? ` · ไรเดอร์ ${esc(o.riderId)}` : ''}</div></article>`;
 }
 function render() {
@@ -377,7 +452,7 @@ function render() {
   const cancelled = todays.filter((o) => ['CANCELLED', 'NO_RIDER'].includes(o.status));
   const preps = sold.map((o) => o.prepMin).filter(Boolean);
   $('sOrders').textContent = sold.length;
-  $('sSales').textContent = `฿${sold.reduce((a, o) => a + o.subtotal, 0).toLocaleString('th-TH')}`;
+  $('sSales').textContent = `฿${sold.reduce((a, o) => a + o.subtotal - shopDiscount(o), 0).toLocaleString('th-TH')}`; // after the shop's own discounts
   $('sPrep').textContent = preps.length ? `${Math.round(preps.reduce((a, b) => a + b, 0) / preps.length)} นาที` : '—';
   $('sCancel').textContent = cancelled.length;
   $('sRating').textContent = S.rating?.count ? `★ ${S.rating.avg.toFixed(1)}` : '—';

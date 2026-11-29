@@ -26,6 +26,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
 - `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
+- `src/promotions.js` – promotions and discount codes (restaurant- or platform-funded), limits, stacking
 - `src/ai.js` – AI features with Claude: food assistant, review summaries, help chat
 - `src/notify.js` – customer notifications: inbox, live WebSocket alert, Web Push (VAPID)
 - `src/payments.js` – PromptPay QR payload, payment states, refunds, webhook signature
@@ -72,6 +73,33 @@ and get refunds back instantly.
 > **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
 > is a technical prototype: get legal advice before taking real money into wallets.
+
+## Promotions and discount codes (โปรโมชัน / โค้ดส่วนลด)
+`src/promotions.js`. Restaurants run their own (restaurant app → โปรโมชัน) and pay for them; the platform
+runs campaigns from /ops and pays for those. Admins can pause any promotion.
+
+| Setting | Options |
+|---|---|
+| Discount | `percent` (with optional cap), `amount` (฿ off the food), `free_delivery` (whole fee, or up to ฿x) |
+| How it applies | automatic (shows as a badge on the restaurant) or with a code; codes can be shown in the app or kept private |
+| Conditions | minimum food subtotal, start/end date, total uses (budget), uses per customer (codes: 1 by default), first order only, platform promotions limited to some restaurants |
+
+Rules:
+- **Stacking:** at most one restaurant discount + one platform discount per order. If a code and an
+  automatic promotion from the same side both apply, the bigger one wins and the customer is told why.
+- Food discounts never exceed the food; delivery discounts never exceed the fee. Riders are paid on the
+  full fee, so promotions never cut rider pay.
+- Prices are always worked out on the server: checkout calls `POST /api/promotions/preview`, and placing
+  the order checks every rule again inside the same transaction as the payment. If a typed code stopped
+  working in between, the order is refused (409) instead of charging more than the customer saw.
+- Uses are counted in `promo_redemptions` and **given back when the order is cancelled** or finds no rider.
+  The budget check is repeated when the use is recorded, so the last use cannot be taken twice.
+- A fully discounted order needs no payment (`method: promo`) and goes straight to the restaurant.
+- The restaurant app shows the discount it pays and what it receives on every ticket; its sales total is
+  after its own discounts (platform discounts do not reduce what the restaurant gets).
+- Trying codes is rate limited (30 per 10 minutes per customer) so codes cannot be guessed.
+- Demo data adds: free delivery on the first order, `IMWAI40` (฿40 off ฿200+), ส้มตำสีลม 10% off (max ฿30),
+  `PADTHAI25` at ผัดไทยบรรทัดทอง.
 
 ## AI features (Claude)
 `src/ai.js`, using the Anthropic SDK with Claude Opus 5.5 (`claude-opus-5-5`). Off until a key is set:

@@ -119,6 +119,13 @@ export class Pricing {
     return q;
   }
 
+  /** Like redeem() but leaves the quote usable: for showing a price breakdown before ordering. */
+  peek(quoteId, pickup, dropoff, at = this.now()) {
+    const q = this.quotes.get(quoteId);
+    if (!q || at > q.expiresAt) return null;
+    return haversineKm(q.pickup, pickup) < 0.05 && haversineKm(q.dropoff, dropoff) < 0.05 ? q : null;
+  }
+
   /** A previously issued quote if it is still valid for this trip; otherwise null. */
   redeem(quoteId, pickup, dropoff, at = this.now()) {
     const q = this.quotes.get(quoteId);

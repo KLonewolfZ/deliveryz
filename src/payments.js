@@ -78,14 +78,15 @@ export class Payments {
   }
 
   create(order, method) {
-    const amount = Math.round((order.subtotal + order.price.fee) * 100) / 100;
+    const amount = Math.max(0, Math.round((order.subtotal + order.price.fee - (order.discount?.total ?? 0)) * 100) / 100);
+    if (amount === 0) method = 'promo'; // fully covered by promotions: nothing to collect
     const p = {
       id: `pay_${randomBytes(9).toString('base64url')}`,
       ref: `IMW${randomBytes(4).toString('hex').toUpperCase()}`, // shown to customer and admin for reconciliation
       orderId: order.id, customerId: order.customerId, method, amount, createdAt: this.now(), history: [],
       ...(method === 'promptpay'
         ? { status: 'PENDING', expiresAt: this.now() + this.ttlMs, qrPayload: promptPayPayload(this.promptPayId, amount) }
-        : method === 'wallet' ? { status: 'PAID', paidAt: this.now(), paidVia: 'wallet' } : { status: 'COLLECT_ON_DELIVERY' }),
+        : method === 'wallet' || method === 'promo' ? { status: 'PAID', paidAt: this.now(), paidVia: method } : { status: 'COLLECT_ON_DELIVERY' }),
     };
     // Throws (402) before anything is recorded when the balance is too low.
     if (method === 'wallet') this.wallets.debit(order.customerId, toSatang(amount), 'order_payment', order.id, `ออเดอร์ #${order.id}`);
@@ -181,6 +182,7 @@ export class Payments {
       this.wallets.credit(p.customerId, toSatang(p.amount), 'refund', p.id, `คืนเงินออเดอร์ #${p.orderId}`);
       p.status = 'REFUNDED'; p.refundReason = reason; p.refundedAt = this.now(); p.refundedTo = 'wallet';
       this.#log(p, 'REFUNDED', { reason, to: 'wallet' });
+    } else if (p.status === 'PAID' && p.method === 'promo') { p.status = 'CANCELLED'; this.#log(p, 'CANCELLED', { reason }); // ฿0: nothing to give back
     } else if (p.status === 'PAID') { p.status = 'REFUND_PENDING'; p.refundReason = reason; this.#log(p, 'REFUND_PENDING', { reason }); }
     else if (p.status === 'COLLECT_ON_DELIVERY') { p.status = 'CANCELLED'; this.#log(p, 'CANCELLED', { reason }); }
     return p;

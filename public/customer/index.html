@@ -188,6 +188,18 @@
   nav.tabs svg { width:24px; height:24px; }
   .badge { position:absolute; top:6px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:99px; background:var(--danger); color:#fff; font-size:11px; display:grid; place-items:center; }
 
+  /* promotions */
+  .promo { background:var(--warn-soft); color:var(--warn); border-radius:999px; padding:2px 8px; font-size:12px; font-weight:700; display:inline-block; }
+  .promobar { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .promolist { display:flex; flex-direction:column; gap:8px; }
+  .promoitem { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px dashed var(--warn); border-radius:12px; background:var(--warn-soft); }
+  .promoitem b { display:block; }
+  .codebox { display:flex; gap:8px; }
+  .codebox input { flex:1; min-width:0; min-height:48px; padding:0 12px; border:1px solid var(--line); border-radius:12px; font:inherit; text-transform:uppercase; background:var(--bg); color:var(--ink); }
+  .codebox button { min-width:88px; }
+  .codemsg { font-size:14px; margin-top:6px; }
+  .codemsg.ok { color:var(--accent); } .codemsg.bad { color:var(--danger); }
+  .disc { color:var(--accent); }
   /* AI */
   .aientry { display:flex; align-items:center; gap:12px; width:100%; text-align:left; border:1px solid var(--line); background:var(--accent-soft); color:var(--ink);
              border-radius:16px; padding:14px; font:inherit; cursor:pointer; min-height:64px; }
@@ -282,6 +294,7 @@ const S = {
   address: store.get('address', null),
   cart: store.get('cart', { restaurantId: null, items: {}, note: '' }),
   quotes: new Map(), // restaurantId -> quote for the list
+  promoCode: null, // code the customer chose (checkout re-checks it with the server)
   checkoutQuote: null,
   orderCache: new Map(),
   ws: null, wsOrderId: null, tracking: null,
@@ -379,6 +392,7 @@ function renderHomeList() {
       <span class="grow"><b style="font-size:17px">${esc(r.name)}</b>
         <span class="meta">${ratingBadge(r.rating)}<span>${d.toFixed(1)} กม.</span><span>~${mins}–${mins + 10} นาที</span>
           ${q ? `<span>ค่าส่ง ${baht(q.fee)}</span>${q.multiplier > 1 ? `<span class="pill">×${q.multiplier.toFixed(2)}</span>` : ''}` : ''}</span>
+        ${promoBadges(r)}
         ${r.open ? '' : '<span class="pill grey" style="display:inline-block; margin-top:4px">ปิดชั่วคราว</span>'}</span></button>`;
   }).join('');
 }
@@ -414,7 +428,9 @@ async function viewRestaurant(id) {
     <div class="card"><div class="row"><span class="logo" style="background:${LOGO_COLORS[S.restaurants.indexOf(r) % LOGO_COLORS.length]}">${esc([...r.name][0])}</span>
       <div class="grow"><b style="font-size:18px">${esc(r.name)}</b><div class="meta">${ratingBadge(r.rating)}<span>${km(r, S.address).toFixed(1)} กม. จาก${esc(S.address.label)}</span>${q ? `<span>ค่าส่ง ${baht(q.fee)}</span>` : ''}</div>
       ${r.open ? '' : '<div class="pill grey" style="display:inline-block; margin-top:4px">ร้านปิดชั่วคราว สั่งไม่ได้ตอนนี้</div>'}</div></div></div>
+    ${r.promos?.length ? `<div class="card"><h2>โปรโมชัน</h2>${promoListHtml(r.promos)}<div class="muted small" style="margin-top:6px">ใช้ได้ 1 โปรจากร้าน + 1 โปรจากอิ่มไว ระบบเลือกที่คุ้มที่สุดให้ตอนชำระเงิน</div></div>` : ''}
     <div class="card" id="menu"></div><div class="card" id="reviews"><div class="muted">กำลังโหลดรีวิว…</div></div></main>`;
+  $('root').querySelectorAll('[data-usecode]').forEach((b) => b.addEventListener('click', () => { S.promoCode = b.dataset.usecode; toast(`จะใช้โค้ด ${S.promoCode} ตอนชำระเงิน`); }));
   api(`/api/restaurants/${id}/reviews`).then((d) => {
     if (!$('reviews')) return;
     $('reviews').innerHTML = reviewsHtml(d);
@@ -529,6 +545,9 @@ async function viewCheckout() {
       <label class="small muted" style="display:block; margin-top:10px">หมายเหตุถึงร้าน<textarea id="note" maxlength="200" placeholder="เช่น ไม่เผ็ด ไม่ใส่ผัก">${esc(S.cart.note || '')}</textarea></label></div>
     <a class="card" href="#/address" style="text-decoration:none; display:flex; gap:12px; align-items:center"><span style="color:var(--accent)">${ICON_PIN}</span>
       <span class="grow"><b>ส่งที่ ${esc(S.address.label)}</b><div class="muted small">${esc(S.address.detail)}${S.address.note ? ' · ' + esc(S.address.note) : ''} · ${km(r, S.address).toFixed(1)} กม.</div></span><span class="muted">›</span></a>
+    <div class="card" id="promoCard"><h2>โค้ดส่วนลด</h2>
+      <form class="codebox" id="codeForm"><input id="codeIn" maxlength="16" autocomplete="off" autocapitalize="characters" placeholder="ใส่โค้ด" aria-label="โค้ดส่วนลด" value="${esc(S.promoCode ?? '')}">
+        <button class="btn btn-ghost" id="codeBtn">ใช้โค้ด</button></form><div id="codeMsg" class="codemsg" aria-live="polite"></div><div id="promoAvail" style="margin-top:8px"></div></div>
     <div class="card" id="priceCard"><div class="muted">กำลังคำนวณค่าส่ง…</div></div>
     <div class="card"><h2>ชำระเงิน</h2><div style="display:flex; flex-direction:column; gap:8px">
       <label class="radio" id="walletOpt"><input type="radio" name="pay" value="wallet" ${store.get('payMethod', 'promptpay') === 'wallet' ? 'checked' : ''}>
@@ -539,13 +558,42 @@ async function viewCheckout() {
         <span class="grow"><b>เงินสดปลายทาง</b><div class="muted small">จ่ายไรเดอร์ตอนรับอาหาร เตรียมเงินให้พอดีจะช่วยได้มาก</div></span></label></div></div>
     <button class="btn btn-primary btn-block" id="place" disabled>สั่งอาหาร</button></main>`;
   $('note').addEventListener('input', (e) => { S.cart.note = e.target.value; saveCart(); });
-  let timer;
+  let timer, pv = null, pvKey = '';
+  const payable = () => (pv && pv.quoteId === S.checkoutQuote?.id ? pv.total : cartSubtotal() + (S.checkoutQuote?.fee ?? 0));
+  // Discounts are always worked out by the server (same rules as when the order is placed).
+  const refreshPromo = async (force = false) => {
+    const q = S.checkoutQuote; if (!q) return;
+    if (!S.user) { pv = null; $('promoAvail').innerHTML = r.promos?.length ? promoListHtml(r.promos) : ''; $('codeMsg').textContent = r.promos?.length ? 'เข้าสู่ระบบเพื่อดูส่วนลดของคุณ' : ''; renderPrice(); return; }
+    const key = `${q.id}|${S.promoCode ?? ''}|${cartSubtotal()}`;
+    if (!force && key === pvKey) return;
+    pvKey = key;
+    try {
+      pv = await api('/api/promotions/preview', { restaurantId: r.id, items: cartLines().map((l) => ({ id: l.id, qty: l.qty })),
+        dropoff: { lat: S.address.lat, lng: S.address.lng }, quoteId: q.id, code: S.promoCode || undefined });
+    } catch (err) { pv = null; if ($('codeMsg')) { $('codeMsg').className = 'codemsg bad'; $('codeMsg').textContent = err.message; } renderPrice(); return; }
+    if (!$('promoCard')) return;
+    const c = pv.discount.code;
+    $('codeMsg').className = `codemsg ${c ? (c.ok ? 'ok' : 'bad') : ''}`;
+    $('codeMsg').textContent = c ? c.message : '';
+    $('codeBtn').textContent = S.promoCode ? 'ลบโค้ด' : 'ใช้โค้ด';
+    $('codeIn').readOnly = !!S.promoCode;
+    const unused = pv.available.filter((p) => p.code && p.code !== S.promoCode);
+    $('promoAvail').innerHTML = unused.length ? `<div class="muted small" style="margin-bottom:6px">โค้ดที่ใช้กับร้านนี้ได้</div>${promoListHtml(unused)}` : '';
+    renderPrice();
+  };
+  $('codeForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (S.promoCode) { S.promoCode = null; $('codeIn').value = ''; } else { S.promoCode = $('codeIn').value.trim().toUpperCase() || null; }
+    if (!S.user && S.promoCode) { signIn('เข้าสู่ระบบเพื่อใช้โค้ดส่วนลด').then(() => refreshPromo(true)); return; }
+    refreshPromo(true);
+  });
+  $('promoCard').addEventListener('click', (e) => { const b = e.target.closest('[data-usecode]'); if (b) { S.promoCode = b.dataset.usecode; $('codeIn').value = S.promoCode; refreshPromo(true); } });
   const refreshQuote = async () => {
     try {
       const prev = S.checkoutQuote;
       S.checkoutQuote = await api('/api/quote', { restaurantId: r.id, dropoff: { lat: S.address.lat, lng: S.address.lng } });
       if (prev && prev.fee !== S.checkoutQuote.fee) toast(`ค่าส่งเปลี่ยนเป็น ${baht(S.checkoutQuote.fee)} ตามสถานการณ์ตอนนี้`);
-      renderPrice();
+      renderPrice(); refreshPromo();
     } catch { $('priceCard').innerHTML = '<div class="muted">คำนวณค่าส่งไม่ได้ ลองใหม่อีกครั้ง</div>'; }
   };
   const renderPrice = () => {
@@ -556,11 +604,13 @@ async function viewCheckout() {
       <div class="between"><span>ค่าอาหาร</span><b class="num">${baht(cartSubtotal())}</b></div>
       <div class="between"><span>ค่าส่ง (${q.roadKm.toFixed(1)} กม.)</span><b class="num">${baht(q.fee)}</b></div>
       ${q.multiplier > 1 ? `<div class="muted small">ค่าส่งปกติ ${baht(q.normalFee)} · ตอนนี้ ×${q.multiplier.toFixed(2)}</div><div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>` : ''}
-      <div class="between total"><span>รวม</span><span class="num">${baht(cartSubtotal() + q.fee)}</span></div>
+      ${pv && pv.quoteId === q.id ? discountLines(pv.discount) : ''}
+      <div class="between total"><span>รวม</span><span class="num">${baht(payable())}</span></div>
+      ${pv && pv.quoteId === q.id && pv.discount.total ? `<div class="disc small" style="text-align:right">ประหยัด ${baht(pv.discount.total)}</div>` : ''}
       <div class="lock num" id="lock">ล็อกราคานี้ไว้ ${Math.max(0, Math.floor(left / 60000))}:${String(Math.max(0, Math.floor(left / 1000) % 60)).padStart(2, '0')} นาที</div></div>`;
     $('place').disabled = false;
-    syncWalletOption(cartSubtotal() + q.fee);
-    $('place').textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + q.fee)}`;
+    syncWalletOption(payable());
+    $('place').textContent = payable() === 0 ? 'สั่งอาหาร · ฟรี' : `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(payable())}`;
   };
   await refreshQuote();
   timer = setInterval(() => {
@@ -575,14 +625,16 @@ async function viewCheckout() {
     try {
       const note = [S.cart.note.trim()].filter(Boolean).join(' · ');
       const order = await api('/api/orders', { restaurantId: r.id, dropoff: { lat: S.address.lat, lng: S.address.lng },
-        items: cartLines().map((l) => ({ id: l.id, qty: l.qty })), note: note || undefined, quoteId: q.id, paymentMethod: payMethod(), idempotencyKey: S.checkoutKey });
+        items: cartLines().map((l) => ({ id: l.id, qty: l.qty })), note: note || undefined, quoteId: q.id, paymentMethod: payMethod(), idempotencyKey: S.checkoutKey,
+        promoCode: pv?.discount.code?.ok ? S.promoCode : undefined });
       store.set(`addr:${order.id}`, S.address);
-      S.cart = { restaurantId: null, items: {}, note: '' }; saveCart(); S.checkoutQuote = null;
+      S.cart = { restaurantId: null, items: {}, note: '' }; saveCart(); S.checkoutQuote = null; S.promoCode = null;
       if (order.price.fee !== q.fee) toast(`ราคาหมดเวลาล็อก ค่าส่งจริง ${baht(order.price.fee)}`);
       go(`#/o/${order.id}`);
     } catch (err) {
       if (err.status === 401) { S.user = null; $('place').disabled = false; renderPrice(); signIn('เข้าสู่ระบบอีกครั้ง'); return; }
       if (err.status === 402) { toast('ยอดในกระเป๋าเงินไม่พอ เติมเงินหรือเลือกวิธีชำระอื่น', 4000); $('place').disabled = false; renderPrice(); return; }
+      if (err.status === 409) { toast(err.message, 5000); S.checkoutKey = crypto.randomUUID?.() || String(Date.now()) + Math.random(); $('place').disabled = false; refreshPromo(true); return; }
       toast(err.message === 'restaurant is closed' ? 'ร้านเพิ่งปิดชั่วคราว สั่งไม่ได้ตอนนี้' : 'สั่งไม่สำเร็จ ลองใหม่อีกครั้ง', 4000);
       $('place').disabled = false; renderPrice();
     }
@@ -670,8 +722,9 @@ async function viewOrder(id) {
         <div class="lines" style="margin-top:8px">${o.items.map((l) => `<div class="between"><span>${l.qty}× ${esc(l.name)}</span><span class="num">${baht(l.price * l.qty)}</span></div>`).join('')}
         ${o.note ? `<div class="muted small">หมายเหตุ: ${esc(o.note)}</div>` : ''}
         <div class="between"><span>ค่าส่ง${o.price.multiplier > 1 ? ` (×${o.price.multiplier.toFixed(2)})` : ''}</span><span class="num">${baht(o.price.fee)}</span></div>
-        <div class="between total"><span>รวม</span><span class="num">${baht(o.subtotal + o.price.fee)}</span></div>
-        ${o.payment ? `<div class="between small"><span class="muted">${{ promptpay: 'พร้อมเพย์', wallet: 'กระเป๋าเงิน', cash: 'เงินสดปลายทาง' }[o.payment.method]}</span><span class="paytag ${['PAID', 'COLLECTED', 'REFUNDED'].includes((S.payment?.orderId === o.id ? S.payment : o.payment).status) ? 'ok' : ''}">${PAY_TH[(S.payment?.orderId === o.id ? S.payment : o.payment).status] ?? ''}</span></div>` : ''}</div>
+        ${discountLines(o.discount)}
+        <div class="between total"><span>รวม</span><span class="num">${baht(o.total ?? o.subtotal + o.price.fee)}</span></div>
+        ${o.payment ? `<div class="between small"><span class="muted">${{ promptpay: 'พร้อมเพย์', wallet: 'กระเป๋าเงิน', cash: 'เงินสดปลายทาง', promo: 'ส่วนลดครอบคลุมทั้งหมด' }[o.payment.method]}</span><span class="paytag ${['PAID', 'COLLECTED', 'REFUNDED'].includes((S.payment?.orderId === o.id ? S.payment : o.payment).status) ? 'ok' : ''}">${PAY_TH[(S.payment?.orderId === o.id ? S.payment : o.payment).status] ?? ''}</span></div>` : ''}</div>
         ${addr ? `<div class="muted small" style="margin-top:8px">ส่งที่ ${esc(addr.label)} · ${esc(addr.detail)}${addr.note ? ' · ' + esc(addr.note) : ''}</div>` : ''}</div>
       ${CANCELLABLE.includes(o.status) ? '<button class="btn btn-danger btn-block" id="cancel">ยกเลิกออเดอร์</button><div class="muted small" style="text-align:center">ยกเลิกได้จนกว่าไรเดอร์จะรับงาน</div>' : ''}
       ${['DELIVERED', 'CANCELLED', 'NO_RIDER'].includes(o.status) && restaurant(o.restaurantKey) ? '<button class="btn btn-primary btn-block" id="again">สั่งอีกครั้ง</button>' : ''}`;
@@ -1163,7 +1216,7 @@ async function viewOrders() {
   $('hist').innerHTML = orders.length ? orders.map((o) => {
     const [label, cls] = o.status === 'DELIVERED' && !o.rated ? ['ให้คะแนน ★', 'live'] : STATUS_TAG[o.status] ?? [o.status, ''];
     return `<button class="hist" data-go="#/o/${esc(o.id)}"><span class="grow"><b>${esc(o.restaurant ?? 'ร้านอาหาร')}</b>
-      <div class="muted small">${hhmm(o.createdAt)} · ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ · ${baht(o.subtotal + o.price.fee)}</div></span>
+      <div class="muted small">${hhmm(o.createdAt)} · ${o.items.reduce((n, i) => n + i.qty, 0)} รายการ · ${baht(o.total ?? o.subtotal + o.price.fee)}</div></span>
       <span class="tag ${cls}">${label}</span></button>`;
   }).join('') : `<div class="card" style="text-align:center"><p class="muted">ยังไม่มีออเดอร์</p><a class="btn btn-primary" href="#/">เลือกร้านอาหาร</a></div>`;
   $('hist').style.cssText = 'display:flex; flex-direction:column; gap:10px';
@@ -1187,7 +1240,16 @@ function syncWalletOption(total) {
   if (S.wallet) $('walletOptText').innerHTML = enough ? `คงเหลือ ${baht(S.wallet.balance)} · ตัดเงินทันที ร้านได้ออเดอร์เลย`
     : `คงเหลือ ${baht(S.wallet.balance)} ไม่พอ · <a href="#/wallet" style="color:var(--accent); font-weight:700">เติมเงิน</a>`;
 }
-document.addEventListener('change', (e) => { if (e.target.name === 'pay') { payMethod(); const b = $('place'); if (b && S.checkoutQuote) b.textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + S.checkoutQuote.fee)}`; } });
+document.addEventListener('change', (e) => { if (e.target.name === 'pay') { payMethod(); const b = $('place'); if (b && S.checkoutQuote) b.textContent = b.textContent.replace(/^(ไปหน้าชำระเงิน|สั่งอาหาร)/, payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'); } });
+
+// ====================== promotions ======================
+const promoBadges = (r, max = 2) => (r.promos?.length ? `<span class="promobar">${r.promos.slice(0, max).map((p) => `<span class="promo">${esc(p.label)}</span>`).join('')}${r.promos.length > max ? `<span class="promo">+${r.promos.length - max}</span>` : ''}</span>` : '');
+const FUNDER_TH = { restaurant: 'ร้าน', platform: 'อิ่มไว' };
+const discountLines = (d) => (d?.lines ?? []).map((l) => `<div class="between disc"><span>${esc(l.name)}${l.code ? ` (${esc(l.code)})` : ''}</span><span class="num">−${baht(l.amount)}</span></div>`).join('');
+function promoListHtml(promos) {
+  return `<div class="promolist">${promos.map((p) => `<div class="promoitem"><span class="grow"><b>${esc(p.label)}</b><span class="muted small">${esc(p.name)} · ${FUNDER_TH[p.funder]}${p.firstOrderOnly ? ' · ออเดอร์แรก' : ''}${p.endsAt ? ` · ถึง ${new Date(p.endsAt).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}` : ''}</span></span>
+    ${p.code ? `<button class="btn btn-ghost" data-usecode="${esc(p.code)}" style="min-height:40px">${esc(p.code)}</button>` : '<span class="small muted">อัตโนมัติ</span>'}</div>`).join('')}</div>`;
+}
 
 // ====================== AI (Claude) ======================
 S.ai = false; S.aiLast = null;

@@ -43,6 +43,10 @@
   table.brk { width:100%; font-size:13px; border-collapse:collapse; margin-top:6px; }
   table.brk td { padding:2px 0; } table.brk td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
   .opsbtn { min-height:36px; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+  .pf { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:6px 0; }
+  .pf input, .pf select { min-height:34px; padding:0 8px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:13px; background:var(--bg); color:var(--ink); min-width:0; }
+  .pf label { font-size:12px; display:flex; flex-direction:column; gap:2px; }
+  .pf .wide { grid-column:1 / -1; }
   .opsbtn.ok { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
 </style>
 <script src="/shared/auth.js"></script>
@@ -70,6 +74,23 @@
     <div id="moneyBox" class="hidden"><h2>การเงินที่ต้องจัดการ</h2><div id="money"></div></div>
     <div id="trfBox" class="hidden"><h2>โอนเงินระหว่างกระเป๋าล่าสุด</h2><div id="trf"></div></div>
     <div id="tkBox" class="hidden"><h2>เรื่องจากแชทช่วยเหลือ (รอทีมงาน)</h2><div id="tk"></div></div>
+    <h2>โปรโมชันและโค้ดส่วนลด</h2>
+    <details id="promoNew"><summary class="muted" style="cursor:pointer">+ สร้างโปรของแพลตฟอร์ม (อิ่มไวออกส่วนลด)</summary>
+      <form class="pf" id="pForm">
+        <label class="wide">ชื่อโปร<input name="name" maxlength="60" required placeholder="เช่น ส่งฟรีออเดอร์แรก"></label>
+        <label>ประเภท<select name="kind"><option value="free_delivery">ส่งฟรี/ลดค่าส่ง</option><option value="percent">ลด %</option><option value="amount">ลดบาท</option></select></label>
+        <label>มูลค่า<input name="value" type="number" min="1" placeholder="ว่าง = ส่งฟรี"></label>
+        <label>ลดสูงสุด (%)<input name="maxDiscount" type="number" min="1"></label>
+        <label>สั่งขั้นต่ำ<input name="minSubtotal" type="number" min="1"></label>
+        <label>โค้ด (ว่าง = อัตโนมัติ)<input name="code" maxlength="16" style="text-transform:uppercase"></label>
+        <label>หมดเขต<input name="endsAt" type="date"></label>
+        <label>สิทธิ์ทั้งหมด<input name="totalLimit" type="number" min="1"></label>
+        <label>ต่อคน<input name="perCustomer" type="number" min="1"></label>
+        <label class="wide">เฉพาะร้าน (ว่าง = ทุกร้าน)<select name="restaurants" multiple size="3" id="pRest"></select></label>
+        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="public" checked style="min-height:auto">แสดงโค้ดในแอป</label>
+        <label style="flex-direction:row; align-items:center; gap:6px"><input type="checkbox" name="firstOrderOnly" style="min-height:auto">ออเดอร์แรกเท่านั้น</label>
+        <button class="opsbtn ok wide">สร้างโปรโมชัน</button></form></details>
+    <div id="promos"></div>
     <h2>ราคาค่าส่ง (surge pricing)</h2>
     <div class="pricing">
       <div class="muted" id="clock"></div>
@@ -354,6 +375,43 @@ document.addEventListener('click', async (e) => {
   loadTickets();
 });
 
+// ---------- promotions: platform campaigns + every restaurant's, pause any that is being abused ----------
+const PSTATE = { LIVE: 'ใช้งาน', PAUSED: 'หยุด', SCHEDULED: 'ยังไม่เริ่ม', ENDED: 'หมดเขต', USED_UP: 'สิทธิ์หมด' };
+let restNames = {};
+async function loadPromos() {
+  try {
+    if (!Object.keys(restNames).length) {
+      const rs = await (await fetch('/api/restaurants')).json();
+      restNames = Object.fromEntries(rs.map((r) => [r.id, r.name]));
+      document.getElementById('pRest').innerHTML = rs.map((r) => `<option value="${escH(r.id)}">${escH(r.name)}</option>`).join('');
+    }
+    const list = await (await fetch('/api/admin/promotions')).json();
+    const cost = (f) => list.filter((p) => p.funder === f).reduce((a, p) => a + p.discountGiven, 0);
+    document.getElementById('promos').innerHTML = `<div class="muted" style="font-size:12px; margin-bottom:6px">ส่วนลดที่ใช้ไป: แพลตฟอร์ม ${bahtH(cost('platform'))} · ร้านค้า ${bahtH(cost('restaurant'))}</div>`
+      + list.slice(0, 30).map((p) => `<div class="order"><div class="top"><b>${escH(p.name)}</b><span class="muted">${PSTATE[p.state] ?? p.state}</span></div>
+      <div class="muted">${escH(p.label)}${p.code ? ` · ${escH(p.code)}` : ' · อัตโนมัติ'} · ${p.funder === 'platform' ? 'แพลตฟอร์ม' + (p.restaurants.length ? ` (${p.restaurants.length} ร้าน)` : '') : escH(restNames[p.owner] ?? p.owner)}</div>
+      <div class="muted">ใช้ ${p.uses}${p.totalLimit ? '/' + p.totalLimit : ''} ครั้ง · ${bahtH(p.discountGiven)}</div>
+      ${p.state === 'ENDED' ? '' : `<button class="opsbtn" data-ptoggle="${p.id}" data-active="${p.active}" style="margin-top:4px">${p.active ? 'หยุด' : 'เปิดใช้'}</button>`}</div>`).join('');
+  } catch {}
+}
+document.getElementById('pForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, v = (n) => f[n].value.trim(), num = (n) => (v(n) ? Number(v(n)) : null);
+  const body = { name: v('name'), kind: v('kind'), value: num('value'), maxDiscount: num('maxDiscount'), minSubtotal: num('minSubtotal'), code: v('code') || null,
+    endsAt: v('endsAt') ? new Date(`${v('endsAt')}T23:59:59+07:00`).getTime() : null, totalLimit: num('totalLimit'), perCustomer: num('perCustomer'),
+    restaurants: [...f.restaurants.selectedOptions].map((o) => o.value), public: f.public.checked, firstOrderOnly: f.firstOrderOnly.checked };
+  const r = await fetch('/api/admin/promotions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.error || 'สร้างไม่สำเร็จ'); return; }
+  f.reset(); f.public.checked = true; document.getElementById('promoNew').open = false; log(`สร้างโปร "${d.name}" แล้ว`); loadPromos();
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ptoggle]'); if (!b) return;
+  b.disabled = true;
+  await fetch(`/api/admin/promotions/${b.dataset.ptoggle}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ active: b.dataset.active !== 'true' }) }).catch(() => {});
+  loadPromos();
+});
+
 // ---------- start (admins only) ----------
 (async () => {
   const me = (await AuthUI.me('admin')) || (await AuthUI.require('admin', { title: 'ศูนย์ควบคุม (Ops)',
@@ -365,6 +423,7 @@ document.addEventListener('click', async (e) => {
   loadMoney(); adminTimers.push(setInterval(loadMoney, 15000));
   loadTransfers(); adminTimers.push(setInterval(loadTransfers, 15000));
   loadTickets(); adminTimers.push(setInterval(loadTickets, 15000));
+  loadPromos(); adminTimers.push(setInterval(loadPromos, 30000));
   resize(); connect();
 })();
 addEventListener('resize', resize);

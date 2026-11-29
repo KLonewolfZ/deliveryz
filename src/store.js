@@ -61,6 +61,15 @@ const MIGRATIONS = [
   `CREATE TABLE support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, topic TEXT NOT NULL, summary TEXT NOT NULL,
                                  order_id TEXT, transcript TEXT, status TEXT NOT NULL DEFAULT 'OPEN', created_at INTEGER NOT NULL, closed_at INTEGER);
    CREATE INDEX support_tickets_status ON support_tickets(status, id);`,
+  // v6: promotions and discount codes. A use is one row per (promotion, order); cancelling the order
+  // voids it. UNIQUE(code) keeps codes unambiguous across restaurants and the platform.
+  `CREATE TABLE promotions (id TEXT PRIMARY KEY, owner TEXT NOT NULL, code TEXT UNIQUE, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX promotions_owner ON promotions(owner);
+   CREATE TABLE promo_redemptions (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id TEXT NOT NULL, order_id TEXT NOT NULL, customer_id TEXT,
+                                   amount INTEGER NOT NULL CHECK (amount >= 0), status TEXT NOT NULL DEFAULT 'ACTIVE',
+                                   created_at INTEGER NOT NULL, voided_at INTEGER, UNIQUE (promo_id, order_id));
+   CREATE INDEX promo_redemptions_promo ON promo_redemptions(promo_id, status);
+   CREATE INDEX promo_redemptions_order ON promo_redemptions(order_id);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -116,6 +125,17 @@ export class Store {
       subDelUser: q('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?'),
       subFail: q('UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = ?'),
       subOk: q('UPDATE push_subscriptions SET failures = 0 WHERE endpoint = ?'),
+      promoSave: q(`INSERT INTO promotions (id, owner, code, created_at, data) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET data = excluded.data`),
+      promoGet: q('SELECT data FROM promotions WHERE id = ?'),
+      promoByCode: q('SELECT data FROM promotions WHERE code = ?'),
+      promosAll: q('SELECT data FROM promotions ORDER BY created_at DESC'),
+      promosOf: q('SELECT data FROM promotions WHERE owner = ? ORDER BY created_at DESC'),
+      promoStats: q(`SELECT COUNT(*) AS uses, COALESCE(SUM(amount), 0) AS amount, COALESCE(SUM(customer_id = ?), 0) AS mine
+                     FROM promo_redemptions WHERE promo_id = ? AND status = 'ACTIVE'`),
+      redeemAdd: q('INSERT INTO promo_redemptions (promo_id, order_id, customer_id, amount, created_at) VALUES (?, ?, ?, ?, ?)'),
+      redeemVoid: q("UPDATE promo_redemptions SET status = 'VOID', voided_at = ? WHERE order_id = ? AND status = 'ACTIVE'"),
+      ordersByCustomer: q("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status NOT IN ('CANCELLED', 'NO_RIDER')"),
       ticketAdd: q('INSERT INTO support_tickets (user_id, topic, summary, order_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
       tickets: q('SELECT * FROM support_tickets WHERE (? IS NULL OR status = ?) ORDER BY id DESC LIMIT ?'),
       ticketOpenFor: q("SELECT COUNT(*) AS n FROM support_tickets WHERE user_id = ? AND status = 'OPEN'"),
@@ -185,6 +205,16 @@ export class Store {
   pushFailed(endpoint) { this.st.subFail.run(endpoint); }
   pushOk(endpoint) { this.st.subOk.run(endpoint); }
   setting(key) { const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key); return r ? JSON.parse(r.value) : null; }
+
+  // ---------- promotions (amounts in satang) ----------
+  savePromo(p) { this.st.promoSave.run(p.id, p.owner, p.code ?? null, p.createdAt, toJson(p)); }
+  promo(id) { const r = this.st.promoGet.get(id); return r ? JSON.parse(r.data) : null; }
+  promoByCode(code) { const r = this.st.promoByCode.get(code); return r ? JSON.parse(r.data) : null; }
+  promos(owner = null) { return (owner ? this.st.promosOf.all(owner) : this.st.promosAll.all()).map((r) => JSON.parse(r.data)); }
+  promoStats(id, customerId = null) { const r = this.st.promoStats.get(customerId, id); return { uses: r.uses, amount: r.amount, mine: r.mine }; }
+  addRedemption(x) { this.st.redeemAdd.run(x.promoId, x.orderId, x.customerId ?? null, x.amount, x.createdAt); }
+  voidRedemptions(orderId, now) { return this.st.redeemVoid.run(now, orderId).changes; }
+  customerOrderCount(customerId) { return this.st.ordersByCustomer.get(customerId).n; }
 
   addTicket(t) {
     const r = this.st.ticketAdd.run(t.userId, t.topic, t.summary, t.orderId || null, t.transcript ? toJson(t.transcript) : null, t.createdAt);
