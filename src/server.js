@@ -33,6 +33,9 @@
 //   GET  /api/restaurants/:id/review-summary   AI summary of reviews (public)  · GET /api/merchant/review-summary (+ tips)
 //   GET  /api/restaurants/:id/promos · POST /api/promotions/preview { restaurantId, items, dropoff, quoteId?, code? }
 //   POST /api/orders accepts promoCode; GET/POST /api/merchant/promotions[/:id] (own shop) · /api/admin/promotions[/:id] (platform, all)
+//   GET  /api/auth/social/providers · /api/auth/social/:provider/start?next=&link=1 · /api/auth/social/:provider/callback
+//   GET  /api/auth/social/pending · POST /api/auth/social/complete { phone, name, password? }   (first social login: add a phone)
+//   GET  /api/me/social · POST /api/me/social/:provider/unlink · POST /api/me/password { password, current? }
 //   GET  /api/me/orders             my orders, newest first
 //   GET  /api/orders/:id            owner, the restaurant, the assigned rider, or admin
 //   POST /api/orders/:id/cancel     owner, before a rider accepts
@@ -69,11 +72,13 @@ import { attachStore } from './persistence.js';
 import { Notifier } from './notify.js';
 import { AI, AIError } from './ai.js';
 import { Promotions, PromoError } from './promotions.js';
+import { SocialAuth, SocialError, socialConfigFromEnv } from './social.js';
+import { randomBytes } from 'node:crypto';
 import QRCode from 'qrcode';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
-export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null, notify: notifyConfig = {}, ai = new AI() } = {}) {
+export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null, notify: notifyConfig = {}, ai = new AI(), social = new SocialAuth() } = {}) {
   // The wallet ledger lives in the main database so a wallet debit commits together with its order.
   const ledger = store ?? new Store(':memory:');
   const wallets = new Wallets({ store: ledger, now: dispatcherOptions.now, ...(paymentConfig.walletLimits ?? {}) });
@@ -81,6 +86,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   const notifier = new Notifier({ store: ledger, now: dispatcherOptions.now, ...notifyConfig });
   const dispatcher = new Dispatcher({ ...dispatcherOptions, payments });
   const promotions = new Promotions({ store: ledger, now: () => dispatcher.now() });
+  const pendingSocial = new Map(); // ticket -> first social login waiting for a phone number (15 minutes)
   // "First order" promotions: no earlier order that went ahead (cancelled ones do not count).
   const isFirstOrder = (uid) => ![...dispatcher.orders.values()].some((o) => o.customerId === uid && !['CANCELLED', 'NO_RIDER'].includes(o.status))
     && ledger.customerOrderCount(uid) === 0;
@@ -242,6 +248,97 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
         return json(res, 200, { user: auth.publicUser(u), restaurant: role === 'merchant' ? merchantRestaurant(u) : undefined });
       }
 
+      // ----- social login (customers) -----
+      if (p.startsWith('/api/auth/social/') || p === '/api/me/social' || p.startsWith('/api/me/social/') || p === '/api/me/password') {
+        const cookies = parseCookies(req.headers.cookie);
+        const secure = isSecure(req);
+        const flowCookie = (name, value, maxAge) => [`${name}=${value}`, 'Path=/api/auth/social', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`, ...(secure ? ['Secure'] : [])].join('; ');
+        // only ever send people back into the customer app
+        const safeNext = (n) => (typeof n === 'string' && /^\/customer\/[^\s\\]*$/.test(n) ? n.slice(0, 300) : '/customer/');
+        const withParam = (next, k, v) => { const [path, hash] = next.split('#'); return `${path}${path.includes('?') ? '&' : '?'}${k}=${encodeURIComponent(v)}${hash !== undefined ? `#${hash}` : ''}`; };
+        const redirect = (location, cookiesToSet = []) => { res.writeHead(302, { location, 'cache-control': 'no-store', 'set-cookie': cookiesToSet }); res.end(); };
+        const sm = p.match(/^\/api\/auth\/social\/(line|google|facebook|tiktok)\/(start|callback)$/);
+
+        if (req.method === 'GET' && p === '/api/auth/social/providers') return json(res, 200, { providers: social.list() });
+        if (sm && req.method === 'GET' && sm[2] === 'start') {
+          if (!social.has(sm[1])) return json(res, 404, { error: 'provider not configured' });
+          if (auth.rateLimited(`social:${clientIp(req)}`, 30, 10 * 60_000)) return json(res, 429, { error: 'too many attempts, try again later' });
+          const next = safeNext(url.searchParams.get('next'));
+          let linkUserId = null;
+          if (url.searchParams.get('link') === '1') { const me = need('customer'); if (!me) return; linkUserId = me.id; }
+          const { url: to, state } = social.start(sm[1], { origin: `${secure ? 'https' : 'http'}://${req.headers.host}`, next, linkUserId });
+          return redirect(to, [flowCookie('soc_state', state, 600)]);
+        }
+        if (sm && req.method === 'GET' && sm[2] === 'callback') {
+          const clear = flowCookie('soc_state', '', 0);
+          let who;
+          try { who = await social.callback(sm[1], url.searchParams, cookies.soc_state); }
+          catch (err) {
+            if (!(err instanceof SocialError)) throw err;
+            return redirect(withParam('/customer/', 'social_error', err.message === 'cancelled' ? 'cancelled' : 'failed'), [clear]);
+          }
+          const now = dispatcher.now();
+          const known = ledger.socialIdentity(who.provider, who.subject);
+          if (who.linkUserId) { // "connect LINE to my account" from the account page
+            const u = auth.get(who.linkUserId);
+            if (!u || u.status !== 'active') return redirect(withParam(who.next, 'social_error', 'failed'), [clear]);
+            if (known && known.user_id !== u.id) return redirect(withParam(who.next, 'social_error', 'taken'), [clear]);
+            if (!known) ledger.linkSocial(who.provider, who.subject, u.id, who.name, now);
+            return redirect(withParam(who.next, 'social', 'linked'), [clear]);
+          }
+          if (known) {
+            const u = auth.get(known.user_id);
+            if (!u || u.role !== 'customer' || u.status !== 'active') return redirect(withParam(who.next, 'social_error', 'disabled'), [clear]);
+            ledger.socialSeen(who.provider, who.subject, who.name, now);
+            return redirect(who.next, [clear, sessionCookie('customer', auth.issueSession(u), { secure })]);
+          }
+          // First time with this provider account: the customer adds a phone number (riders call it) next.
+          const ticket = randomBytes(24).toString('base64url');
+          for (const [k, v] of pendingSocial) if (v.expiresAt < now) pendingSocial.delete(k);
+          pendingSocial.set(ticket, { provider: who.provider, subject: who.subject, name: who.name, next: who.next, expiresAt: now + 15 * 60_000 });
+          return redirect('/customer/#/social-signup', [clear, flowCookie('soc_pending', ticket, 900)]);
+        }
+        if (p === '/api/auth/social/pending' || p === '/api/auth/social/complete') {
+          const pend = pendingSocial.get(cookies.soc_pending ?? '');
+          if (!pend || pend.expiresAt < dispatcher.now()) return json(res, 404, { error: 'no pending social login' });
+          if (req.method === 'GET') return json(res, 200, { provider: pend.provider, providerName: social.list().find((x) => x.id === pend.provider)?.name, name: pend.name });
+          if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
+          if (auth.rateLimited(`socialdone:${clientIp(req)}`, 20, 10 * 60_000)) return json(res, 429, { error: 'too many attempts, try again later' });
+          const body = await readBody(req);
+          const phone = normalizePhone(body.phone);
+          if (!phone || phone === 'admin') return json(res, 400, { error: 'invalid phone', field: 'phone' });
+          let u = auth.find('customer', phone);
+          const existed = !!u;
+          if (u) {
+            // The number already has an account: only its owner (who knows the password) may attach this login.
+            if (!u.hash) return json(res, 409, { error: 'phone already linked to another sign-in', field: 'phone' });
+            if (!body.password) return json(res, 409, { error: 'phone already registered', field: 'password' }); // the app then asks for it
+            auth.confirmPassword(u, body.password);
+            if (u.status !== 'active') return json(res, 403, { error: 'account disabled' });
+          } else {
+            u = auth.createUser({ role: 'customer', phone, name: body.name || pend.name, passwordless: true });
+          }
+          if (ledger.socialIdentity(pend.provider, pend.subject)) return json(res, 409, { error: 'this social account is already linked' });
+          ledger.linkSocial(pend.provider, pend.subject, u.id, pend.name, dispatcher.now());
+          pendingSocial.delete(cookies.soc_pending);
+          res.setHeader('set-cookie', [flowCookie('soc_pending', '', 0), sessionCookie('customer', auth.issueSession(u), { secure })]);
+          return json(res, 200, { user: auth.publicUser(u), next: pend.next, linkedExisting: existed });
+        }
+        const me = need('customer'); if (!me) return;
+        if (req.method === 'GET' && p === '/api/me/social') return json(res, 200, { linked: ledger.socialOf(me.id), available: social.list(), hasPassword: !!me.hash });
+        const um = p.match(/^\/api\/me\/social\/(line|google|facebook|tiktok)\/unlink$/);
+        if (um && req.method === 'POST') {
+          // never leave an account with no way to sign in
+          if (!me.hash && ledger.socialOf(me.id).length <= 1) return json(res, 409, { error: 'set a password before removing your only sign-in' });
+          return json(res, ledger.unlinkSocial(me.id, um[1]) ? 200 : 404, { linked: ledger.socialOf(me.id) });
+        }
+        if (req.method === 'POST' && p === '/api/me/password') {
+          const body = await readBody(req);
+          auth.setPassword(me, body.password, body.current);
+          return json(res, 200, { ok: true, user: auth.publicUser(me) });
+        }
+        return json(res, 404, { error: 'not found' });
+      }
       // ----- public -----
       if (req.method === 'GET' && p === '/api/restaurants') {
         return json(res, 200, RESTAURANTS.map((r) => {
@@ -733,7 +830,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   });
 
   return {
-    server, dispatcher, auth, payments, wallets, notifier, store, restored, ai, ledger, promotions,
+    server, dispatcher, auth, payments, wallets, notifier, store, restored, ai, ledger, promotions, social,
     listen: (port = 3000) => new Promise((r) => server.listen(port, () => r(server.address().port))),
     close: () => new Promise((r) => {
       dispatcher.shutdown();
@@ -755,7 +852,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ? { restaurants: RESTAURANTS, simRiders: 40, simPassword: process.env.SIM_PASSWORD, adminPassword: process.env.ADMIN_PASSWORD }
     : { demo: false, adminPassword: process.env.ADMIN_PASSWORD });
   const app = createServer({ timeScale: Number(process.env.TIME_SCALE) || 1 }, { auth, store, secureCookies: process.env.COOKIE_SECURE === '1',
-    notify: { subject: process.env.VAPID_SUBJECT || undefined }, ai: AI.fromEnv(),
+    notify: { subject: process.env.VAPID_SUBJECT || undefined }, ai: AI.fromEnv(), social: new SocialAuth(socialConfigFromEnv()),
     payments: { promptPayId: process.env.PROMPTPAY_ID || undefined, accountName: process.env.PROMPTPAY_NAME || undefined,
                 webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || null, allowSimulate: demo } });
   // Demo promotions, created once on an empty database so the apps have something to show.
