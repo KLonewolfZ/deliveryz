@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "simulate": "node src/simulator.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test --test-timeout=60000 test/*.test.js",
     "backup": "node src/backup.js"
   },
   "engines": {
