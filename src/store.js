@@ -57,6 +57,10 @@ const MIGRATIONS = [
    CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
                                     created_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);`,
+  // v5: help-chat tickets for staff (opened by the AI assistant when a person has to step in)
+  `CREATE TABLE support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, topic TEXT NOT NULL, summary TEXT NOT NULL,
+                                 order_id TEXT, transcript TEXT, status TEXT NOT NULL DEFAULT 'OPEN', created_at INTEGER NOT NULL, closed_at INTEGER);
+   CREATE INDEX support_tickets_status ON support_tickets(status, id);`,
 ];
 
 const FINAL = ['DELIVERED', 'NO_RIDER', 'CANCELLED'];
@@ -112,6 +116,10 @@ export class Store {
       subDelUser: q('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?'),
       subFail: q('UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = ?'),
       subOk: q('UPDATE push_subscriptions SET failures = 0 WHERE endpoint = ?'),
+      ticketAdd: q('INSERT INTO support_tickets (user_id, topic, summary, order_id, transcript, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
+      tickets: q('SELECT * FROM support_tickets WHERE (? IS NULL OR status = ?) ORDER BY id DESC LIMIT ?'),
+      ticketOpenFor: q("SELECT COUNT(*) AS n FROM support_tickets WHERE user_id = ? AND status = 'OPEN'"),
+      ticketClose: q("UPDATE support_tickets SET status = 'CLOSED', closed_at = ? WHERE id = ? AND status = 'OPEN'"),
       topup: q(`INSERT INTO topups (id, user_id, ref, status, amount, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`),
     };
@@ -177,6 +185,17 @@ export class Store {
   pushFailed(endpoint) { this.st.subFail.run(endpoint); }
   pushOk(endpoint) { this.st.subOk.run(endpoint); }
   setting(key) { const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key); return r ? JSON.parse(r.value) : null; }
+
+  addTicket(t) {
+    const r = this.st.ticketAdd.run(t.userId, t.topic, t.summary, t.orderId || null, t.transcript ? toJson(t.transcript) : null, t.createdAt);
+    return Number(r.lastInsertRowid);
+  }
+  tickets(status = null, limit = 50) {
+    return this.st.tickets.all(status, status, limit).map((r) => ({ id: r.id, userId: r.user_id, topic: r.topic, summary: r.summary, orderId: r.order_id,
+      transcript: r.transcript ? JSON.parse(r.transcript) : [], status: r.status, createdAt: r.created_at, closedAt: r.closed_at }));
+  }
+  openTicketCount(userId) { return this.st.ticketOpenFor.get(userId).n; }
+  closeTicket(id, now) { return this.st.ticketClose.run(now, id).changes > 0; }
 
   saveTopup(t) { this.st.topup.run(t.id, t.customerId, t.ref, t.status, t.amount, t.createdAt, toJson(t)); }
 

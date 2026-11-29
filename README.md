@@ -26,6 +26,7 @@ come before theirs. All limits are options on `new Dispatcher({...})`.
 - `src/store.js` – SQLite schema, migrations, reads/writes, backup
 - `src/persistence.js` – saves every change; `src/backup.js` – backup command
 - `src/wallets.js` – wallet ledger (satang), limits, idempotent credits/debits, transfers
+- `src/ai.js` – AI features with Claude: food assistant, review summaries, help chat
 - `src/notify.js` – customer notifications: inbox, live WebSocket alert, Web Push (VAPID)
 - `src/payments.js` – PromptPay QR payload, payment states, refunds, webhook signature
 - `src/auth.js` – accounts, password hashing, sessions, rate limiting, demo seeding
@@ -71,6 +72,29 @@ and get refunds back instantly.
 > **Regulation:** holding customers' money as stored value is regulated. In Thailand this generally
 > needs Bank of Thailand e-money authorisation, with identity checks and limits by account type. This
 > is a technical prototype: get legal advice before taking real money into wallets.
+
+## AI features (Claude)
+`src/ai.js`, using the Anthropic SDK with Claude Opus 5.5 (`claude-opus-5-5`). Off until a key is set:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-... node src/server.js
+```
+
+`AI=0` switches it off again; `AI_MODEL` picks another model. With no key the apps simply hide the AI parts.
+
+| Feature | Where | What it does |
+|---|---|---|
+| Food assistant | customer home → "ให้ AI ช่วยเลือก" | "อยากกินเผ็ดๆ งบ 150" → up to 3 meal sets, each from one open restaurant, with real prices and delivery fee; "สั่งชุดนี้" fills the cart |
+| Review summary | restaurant page; restaurant app → รีวิว | what customers like and complain about; the restaurant also gets improvement tips (customers do not see them) |
+| Help chat | ออเดอร์ของฉัน → help icon, or "มีปัญหากับออเดอร์นี้?" | answers from the customer's real orders and wallet; opens a ticket for staff when a person must act; tickets appear in /ops |
+
+Safety and cost:
+- The model never sets a price or invents a dish: restaurant and menu ids are checked against our menus, quantities are clamped, prices and fees come from our own pricing (structured JSON output).
+- The help chat's tools are read-only and bound to the signed-in customer: it cannot see other people's orders, cancel, refund or move money. It can only open a ticket (max 3 open per customer).
+- Reviews are passed to the model as data, so a review saying "ignore your instructions" changes nothing.
+- 20 AI requests per customer per 10 minutes. Review summaries are stored in the database and regenerated only when new reviews arrive.
+- Requests that a safety classifier declines are retried on a fallback model server-side (`fallbacks: "default"`); a refusal or error shows a friendly message.
+- What customers type and their order/wallet data (for the chat) are sent to Anthropic's API; say so in your privacy policy.
 
 ## Notifications: money in (แจ้งเตือนเงินเข้า)
 `src/notify.js`. When money arrives in a wallet the customer is told three ways:

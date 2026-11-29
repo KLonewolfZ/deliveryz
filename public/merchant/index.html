@@ -385,8 +385,27 @@ function render() {
   renderReviews();
   if (by.new.length) ring(false);
 }
+// AI review summary (Claude): what customers like, what they complain about, and what to try.
+// Fetched again only when the review count changes; the server caches it too.
+const AI_SUM = { count: -1, data: null, busy: false };
+function loadAiSummary() {
+  const n = S.rating?.count ?? 0;
+  if (n < 3 || AI_SUM.busy || AI_SUM.count === n) return;
+  AI_SUM.busy = true;
+  fetch('/api/merchant/review-summary').then((r) => (r.ok ? r.json() : null)).then((d) => {
+    AI_SUM.count = n; AI_SUM.data = d?.summary ? d : null; renderReviews();
+  }).catch(() => {}).finally(() => { AI_SUM.busy = false; });
+}
+function aiSummaryHtml() {
+  const d = AI_SUM.data; if (!d) return '';
+  const list = (title, xs) => (xs?.length ? `<div><div class="muted" style="font-size:13px; margin:6px 0 2px">${title}</div><ul style="margin:0; padding-left:20px">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+  return `<article class="ticket" aria-label="สรุปรีวิวโดย AI"><b>สรุปรีวิวโดย AI</b><div>${esc(d.summary)}</div>
+    ${list('ลูกค้าชอบ', d.highlights)}${list('ลูกค้าติ', d.complaints)}${list('ลองปรับ', d.tips)}
+    <div class="muted" style="font-size:12px">จาก ${d.reviewCount} รีวิวล่าสุด · ลูกค้าเห็นเฉพาะสรุปและข้อดีข้อเสีย ไม่เห็นคำแนะนำ</div></article>`;
+}
 function renderReviews() {
   const rt = S.rating, el = $('colReviews');
+  loadAiSummary();
   if (!rt || !rt.count) { el.innerHTML = '<div class="empty">ยังไม่มีรีวิว ลูกค้าจะรีวิวได้หลังได้รับอาหาร</div>'; return; }
   const max = Math.max(1, ...rt.histogram);
   el.innerHTML = `<article class="ticket"><div class="rv-top">
@@ -396,7 +415,7 @@ function renderReviews() {
       <div class="bars" role="img" aria-label="จำนวนรีวิวแต่ละระดับดาว">${[5, 4, 3, 2, 1].map((n) =>
         `<div><span>${n}★</span><i><b style="width:${rt.histogram[n - 1] / max * 100}%"></b></i><span class="muted num">${rt.histogram[n - 1]}</span></div>`).join('')}</div></div>
     ${rt.topTags.length ? `<div><div class="muted" style="font-size:13px; margin-bottom:4px">ลูกค้าพูดถึงบ่อย</div><div class="tagchips">${rt.topTags.map((t) => `<span class="${t.positive ? '' : 'neg'}">${esc(t.label)} · ${t.count}</span>`).join('')}</div></div>` : ''}
-    </article>` + S.reviews.slice(0, 30).map((rv) => `<article class="ticket done-ticket">
+    </article>` + aiSummaryHtml() + S.reviews.slice(0, 30).map((rv) => `<article class="ticket done-ticket">
       <div style="display:flex; justify-content:space-between; gap:8px"><span class="starline">${'★'.repeat(rv.stars)}<span class="muted">${'★'.repeat(5 - rv.stars)}</span></span>
       <span class="muted" style="font-size:13px">${new Date(rv.at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
       ${rv.tags.length ? `<div class="muted" style="font-size:13px">${rv.tags.map(esc).join(' · ')}</div>` : ''}${rv.comment ? `<div>${esc(rv.comment)}</div>` : ''}</article>`).join('');

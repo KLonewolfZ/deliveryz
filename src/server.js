@@ -29,6 +29,8 @@
 //   GET  /api/payments/:id[/qr.svg] owner or admin       POST /api/payments/:id/simulate-paid  (demo mode only)
 // Payment gateway
 //   POST /api/payments/webhook      { ref, amount, status: "paid", transactionId }  header x-signature: sha256=<HMAC>
+//   GET  /api/ai/status · POST /api/ai/recommend { request, dropoff? } · POST /api/ai/support { message, history }
+//   GET  /api/restaurants/:id/review-summary   AI summary of reviews (public)  · GET /api/merchant/review-summary (+ tips)
 //   GET  /api/me/orders             my orders, newest first
 //   GET  /api/orders/:id            owner, the restaurant, the assigned rider, or admin
 //   POST /api/orders/:id/cancel     owner, before a rider accepts
@@ -42,6 +44,7 @@
 //   POST /api/admin/orders          { pickup, dropoff } test order from the ops map
 //   GET  /api/admin/payments?status= · POST /api/admin/payments/:id/(confirm|refunded|refund-to-wallet)
 //   GET  /api/admin/transfers       recent wallet transfers with both parties
+//   GET  /api/admin/tickets?status= · POST /api/admin/tickets/:id/close   help-chat tickets for staff
 //
 // WebSocket /ws?role=rider | merchant | customer (inbox) | customer&orderId=X | ops    (cookie of that role required)
 //   rider  -> server: location, accept, decline, status, offline      server -> rider: rider:state, offer, ...
@@ -62,11 +65,12 @@ import { Wallets, WalletError } from './wallets.js';
 import { Store } from './store.js';
 import { attachStore } from './persistence.js';
 import { Notifier } from './notify.js';
+import { AI, AIError } from './ai.js';
 import QRCode from 'qrcode';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
-export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null, notify: notifyConfig = {} } = {}) {
+export function createServer(dispatcherOptions = {}, { auth = new Auth(), secureCookies = false, payments: paymentConfig = {}, store = null, notify: notifyConfig = {}, ai = new AI() } = {}) {
   // The wallet ledger lives in the main database so a wallet debit commits together with its order.
   const ledger = store ?? new Store(':memory:');
   const wallets = new Wallets({ store: ledger, now: dispatcherOptions.now, ...(paymentConfig.walletLimits ?? {}) });
@@ -241,6 +245,80 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
       if (rv && req.method === 'GET') {
         if (!restaurantById(rv[1])) return json(res, 404, { error: 'unknown restaurant' });
         return json(res, 200, { rating: dispatcher.ratings.restaurantSummary(rv[1]), reviews: dispatcher.ratings.restaurantReviews(rv[1]) });
+      }
+      // ----- AI (Claude) -----
+      if (req.method === 'GET' && p === '/api/ai/status') return json(res, 200, { enabled: ai.enabled });
+      const rs = p.match(/^\/api\/restaurants\/([\w-]+)\/review-summary$/);
+      if ((rs && req.method === 'GET') || (req.method === 'GET' && p === '/api/merchant/review-summary')) {
+        let r, forMerchant = false;
+        if (rs) r = restaurantById(rs[1]);
+        else { const me = need('merchant'); if (!me) return; r = merchantRestaurant(me); forMerchant = true; }
+        if (!r) return json(res, 404, { error: 'unknown restaurant' });
+        if (!ai.enabled) return json(res, 200, { enabled: false, summary: null });
+        const reviews = dispatcher.ratings.restaurantReviews(r.id, 60);
+        try {
+          const s = await ai.reviewSummary(ledger, r, reviews, { wait: true });
+          const pub = { summary: s.summary, highlights: s.highlights ?? [], complaints: s.complaints ?? [], reviewCount: s.reviewCount, generatedAt: s.generatedAt };
+          return json(res, 200, { enabled: true, ...pub, ...(forMerchant ? { tips: s.tips ?? [] } : {}) }); // tips: restaurant only
+        } catch (err) {
+          if (err instanceof AIError) return json(res, 200, { enabled: true, summary: null, error: err.message });
+          throw err;
+        }
+      }
+      if (req.method === 'POST' && (p === '/api/ai/recommend' || p === '/api/ai/support')) {
+        const me = need('customer'); if (!me) return;
+        if (!ai.enabled) return json(res, 503, { error: 'ยังไม่ได้เปิดใช้ AI' });
+        if (auth.rateLimited(`ai:${me.id}`, 20, 10 * 60_000)) return json(res, 429, { error: 'ถาม AI บ่อยเกินไป รอสักครู่แล้วลองใหม่' });
+        const body = await readBody(req);
+        const mine = [...dispatcher.orders.values()].filter((o) => o.customerId === me.id).sort((a, b) => b.createdAt - a.createdAt);
+        try {
+          if (p === '/api/ai/recommend') {
+            const d = body.dropoff;
+            const dropoff = d && Number.isFinite(d.lat) && Number.isFinite(d.lng) && Math.abs(d.lat) <= 90 && Math.abs(d.lng) <= 180 ? { lat: d.lat, lng: d.lng } : null;
+            const restaurants = RESTAURANTS.map((r) => {
+              const m = dispatcher.merchants.get(r.id);
+              const q = dropoff ? dispatcher.quote({ pickup: { lat: r.lat, lng: r.lng }, dropoff }) : null;
+              return { ...r, open: m ? m.open : true, rating: dispatcher.ratings.restaurantSummary(r.id),
+                fee: q?.fee ?? null, etaMin: q ? Math.round(15 + q.roadKm * 3) : null };
+            });
+            const recent = [...new Set(mine.slice(0, 5).flatMap((o) => o.items.map((i) => i.name)))];
+            return json(res, 200, await ai.recommend({ request: body.request, restaurants, recent }));
+          }
+          // help chat: every tool is bound to this customer, so the model cannot read anyone else's data
+          const bkk = (t) => (t ? new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short' }) : null);
+          const brief = (o) => { const v = dispatcher.publicOrder(o); return { id: v.id, restaurant: v.restaurant, status: v.status, placedAt: bkk(v.createdAt),
+            total: (v.subtotal ?? 0) + (v.price?.fee ?? 0), payment: v.payment && { method: v.payment.method, status: v.payment.status, refundedTo: v.payment.refundedTo },
+            cancelReason: v.cancelReason ?? null, rated: v.rated }; };
+          const transcript = [...(Array.isArray(body.history) ? body.history.slice(-12) : []), { role: 'user', text: body.message }]
+            .map((h) => ({ role: h?.role === 'assistant' ? 'assistant' : 'user', text: String(h?.text ?? '').slice(0, 1500) }));
+          const tools = {
+            list_my_orders: () => mine.slice(0, 10).map(brief),
+            get_order: ({ order_id }) => {
+              const o = dispatcher.orders.get(String(order_id));
+              if (!o || o.customerId !== me.id) throw new Error('ไม่พบออเดอร์นี้ในบัญชีของลูกค้า');
+              const v = dispatcher.publicOrder(o);
+              return { ...brief(o), items: v.items.map((i) => ({ name: i.name, qty: i.qty, price: i.price })), note: v.note, deliveryFee: v.price?.fee,
+                etaMin: v.etaMin, riderAssigned: !!v.riderId, restaurantLateMin: v.restaurantLateMin,
+                timeline: v.history.map((h) => ({ event: h.event, at: bkk(h.at) })) };
+            },
+            get_wallet: () => {
+              const w = wallets.summary(me.id);
+              return { ...w, recent: wallets.history(me.id, 10).map((e) => ({ type: e.type, amount: e.amount, at: bkk(e.at ?? e.createdAt), note: e.note })),
+                pendingTopups: payments.topupsOf(me.id, 5).filter((t) => t.status === 'PENDING').map((t) => ({ amount: t.amount, createdAt: bkk(t.createdAt) })) };
+            },
+            create_ticket: ({ topic, summary, order_id }) => {
+              if (ledger.openTicketCount(me.id) >= 3) throw new Error('ลูกค้ามีเรื่องที่รอทีมงานอยู่แล้ว 3 เรื่อง ให้แจ้งลูกค้าว่าทีมงานกำลังดำเนินการ');
+              const orderId = order_id && dispatcher.orders.get(String(order_id))?.customerId === me.id ? String(order_id) : null;
+              const id = ledger.addTicket({ userId: me.id, topic: String(topic).slice(0, 30), summary: String(summary).slice(0, 600), orderId, transcript, createdAt: dispatcher.now() });
+              toOps('ticket', { id });
+              return { id, status: 'OPEN', message: 'ส่งเรื่องให้ทีมงานแล้ว' };
+            },
+          };
+          return json(res, 200, await ai.support({ history: body.history, message: body.message, customerName: me.name, tools }));
+        } catch (err) {
+          if (err instanceof AIError) return json(res, err.status, { error: err.message });
+          throw err;
+        }
       }
       if (req.method === 'POST' && p === '/api/quote') {
         const body = await readBody(req);
@@ -463,6 +541,12 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
           dispatcher.emit('payment:update', x);
           return json(res, 200, payments.publicView(x));
         }
+        if (req.method === 'GET' && p === '/api/admin/tickets') {
+          const status = url.searchParams.get('status');
+          return json(res, 200, ledger.tickets(['OPEN', 'CLOSED'].includes(status) ? status : null, 100).map((t) => ({ ...t, customer: auth.publicUser(auth.get(t.userId)) })));
+        }
+        const tc = p.match(/^\/api\/admin\/tickets\/(\d+)\/close$/);
+        if (tc && req.method === 'POST') return ledger.closeTicket(Number(tc[1]), dispatcher.now()) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'no open ticket with that id' });
         if (req.method === 'GET' && p === '/api/admin/transfers') { // for spotting scams and mule accounts
           return json(res, 200, ledger.recentTransfers(100).map((t) => ({ ...t, amount: t.amount / 100,
             from: auth.publicUser(auth.get(t.fromUser)), to: auth.publicUser(auth.get(t.toUser)) })));
@@ -591,7 +675,7 @@ export function createServer(dispatcherOptions = {}, { auth = new Auth(), secure
   });
 
   return {
-    server, dispatcher, auth, payments, wallets, notifier, store, restored,
+    server, dispatcher, auth, payments, wallets, notifier, store, restored, ai, ledger,
     listen: (port = 3000) => new Promise((r) => server.listen(port, () => r(server.address().port))),
     close: () => new Promise((r) => {
       dispatcher.shutdown();
@@ -613,7 +697,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ? { restaurants: RESTAURANTS, simRiders: 40, simPassword: process.env.SIM_PASSWORD, adminPassword: process.env.ADMIN_PASSWORD }
     : { demo: false, adminPassword: process.env.ADMIN_PASSWORD });
   const app = createServer({ timeScale: Number(process.env.TIME_SCALE) || 1 }, { auth, store, secureCookies: process.env.COOKIE_SECURE === '1',
-    notify: { subject: process.env.VAPID_SUBJECT || undefined },
+    notify: { subject: process.env.VAPID_SUBJECT || undefined }, ai: AI.fromEnv(),
     payments: { promptPayId: process.env.PROMPTPAY_ID || undefined, accountName: process.env.PROMPTPAY_NAME || undefined,
                 webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET || null, allowSimulate: demo } });
   const port = await app.listen(Number(process.env.PORT) || 3000);

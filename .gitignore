@@ -1,3 +1,7 @@
 node_modules/
 data/
 *.png
+
+# release bundles and previews made for sharing
+*.zip
+*-preview.png

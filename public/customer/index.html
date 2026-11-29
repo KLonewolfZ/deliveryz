@@ -188,6 +188,30 @@
   nav.tabs svg { width:24px; height:24px; }
   .badge { position:absolute; top:6px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:99px; background:var(--danger); color:#fff; font-size:11px; display:grid; place-items:center; }
 
+  /* AI */
+  .aientry { display:flex; align-items:center; gap:12px; width:100%; text-align:left; border:1px solid var(--line); background:var(--accent-soft); color:var(--ink);
+             border-radius:16px; padding:14px; font:inherit; cursor:pointer; min-height:64px; }
+  .aientry b { display:block; }
+  .aientry .aiicon, .aisum .aiicon { flex:none; width:40px; height:40px; border-radius:12px; display:grid; place-items:center; background:var(--accent); color:var(--accent-ink); }
+  .aientry svg, .aisum svg { width:22px; height:22px; }
+  .aiask textarea { width:100%; min-height:84px; padding:12px; border:1px solid var(--line); border-radius:12px; font:inherit; background:var(--bg); color:var(--ink); resize:vertical; }
+  .aiopt .items { margin:8px 0; padding:0; list-style:none; }
+  .aiopt .items li { display:flex; justify-content:space-between; gap:8px; padding:3px 0; }
+  .aisum { border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 12px; background:var(--surface); }
+  .aisum ul { margin:6px 0 0; padding-left:20px; }
+  .aisum .head { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+  .aisum .aiicon { width:28px; height:28px; border-radius:8px; }
+  .aisum .aiicon svg { width:16px; height:16px; }
+  .ainote { font-size:13px; color:var(--muted); }
+  .chat { display:flex; flex-direction:column; gap:8px; padding-bottom:8px; }
+  .bubble { max-width:86%; padding:10px 14px; border-radius:16px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bubble.bot { align-self:flex-start; background:var(--surface); border-top-left-radius:4px; }
+  .bubble.me { align-self:flex-end; background:var(--accent); color:var(--accent-ink); border-top-right-radius:4px; }
+  .bubble.sys { align-self:center; background:var(--warn-soft); font-size:14px; text-align:center; }
+  .bubble.typing { color:var(--muted); }
+  .chatbar { position:sticky; bottom:calc(68px + env(safe-area-inset-bottom)); display:flex; gap:8px; padding:8px 0; background:var(--bg); }
+  .chatbar input { flex:1; min-width:0; min-height:48px; padding:0 14px; border:1px solid var(--line); border-radius:24px; font:inherit; background:var(--bg); color:var(--ink); }
+  .chatbar button { min-width:72px; border-radius:24px; }
   #toast { position:fixed; left:16px; right:16px; bottom:calc(140px + env(safe-area-inset-bottom)); z-index:30; display:flex; justify-content:center; pointer-events:none; }
   /* never cover a QR: whenever one is on screen (order payment or wallet top-up), toasts sit at the top */
   #toast.at-top, body:has(.paycard) #toast { bottom:auto; top:calc(64px + env(safe-area-inset-top)); }
@@ -247,6 +271,8 @@ let toastAt = 0;
 const ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
 const ICON_USER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
 const ICON_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+const ICON_HELP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.1-2.4 3.3"/><path d="M12 16.5h.01"/></svg>';
+const ICON_AI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
 const LOGO_COLORS = ['#00a651', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#0891b2'];
 
 // ====================== state ======================
@@ -301,6 +327,8 @@ const routes = [
   [/^#\/wallet\/send$/, viewSend],
   [/^#\/notifications$/, viewNotifications],
   [/^#\/wallet\/transfer\/(trf_[\w-]+)$/, viewReceipt],
+  [/^#\/ai$/, viewAI],
+  [/^#\/help(?:\/o\/([\w-]+))?$/, viewHelp],
 ];
 let cleanup = null;
 async function route() {
@@ -309,9 +337,9 @@ async function route() {
   // one shown by the very tap that caused this navigation stays.
   if (Date.now() - toastAt > 800) $('toast').classList.add('hidden');
   const h = location.hash || '#/';
-  $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/|wallet)/.test(h) ? 'false' : 'page');
+  $('tabHome').setAttribute('aria-current', /^#\/(orders|o\/|wallet|help)/.test(h) ? 'false' : 'page');
   $('tabWallet').setAttribute('aria-current', /^#\/wallet/.test(h) ? 'page' : 'false');
-  $('tabOrders').setAttribute('aria-current', /^#\/(orders|o\/)/.test(h) ? 'page' : 'false');
+  $('tabOrders').setAttribute('aria-current', /^#\/(orders|o\/|help)/.test(h) ? 'page' : 'false');
   for (const [re, fn] of routes) { const m = h.match(re); if (m) { window.scrollTo(0, 0); setUnreadSoon(); await fn(...m.slice(1)); renderCartBar(); setUnread(S.unread); return; } }
   location.hash = '#/';
 }
@@ -324,11 +352,12 @@ function topbar(title, back = '#/') {
 // ====================== home ======================
 async function viewHome() {
   const root = $('root');
+  queueMicrotask(renderAiEntry);
   root.innerHTML = `<header class="top"><span class="icon-btn" aria-hidden="true" style="color:var(--accent)">${ICON_PIN}</span>
       <a class="addr" href="#/address"><small>ส่งที่</small><b>${esc(S.address.label)} · ${esc(S.address.detail)}</b></a>
       <a class="icon-btn bell" href="#/notifications" aria-label="การแจ้งเตือน"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge hidden" data-unread>0</span></a>
       <button class="icon-btn" id="account" aria-label="${S.user ? 'บัญชีของฉัน' : 'เข้าสู่ระบบ'}">${S.user ? `<span class="acct">${esc([...S.user.name][0])}</span>` : ICON_USER}</button></header>
-    <main class="screen"><div id="banner"></div><h2 style="margin:4px 0 0; font-size:18px">ร้านใกล้คุณ</h2><div id="list" class="muted">กำลังโหลดร้าน…</div></main>`;
+    <main class="screen"><div id="banner"></div><div id="aiEntry"></div><h2 style="margin:4px 0 0; font-size:18px">ร้านใกล้คุณ</h2><div id="list" class="muted">กำลังโหลดร้าน…</div></main>`;
   try { await loadRestaurants(); } catch { $('list').textContent = 'โหลดร้านไม่ได้ ลองรีเฟรช'; return; }
   renderHomeList();
   await loadQuotes();
@@ -386,7 +415,11 @@ async function viewRestaurant(id) {
       <div class="grow"><b style="font-size:18px">${esc(r.name)}</b><div class="meta">${ratingBadge(r.rating)}<span>${km(r, S.address).toFixed(1)} กม. จาก${esc(S.address.label)}</span>${q ? `<span>ค่าส่ง ${baht(q.fee)}</span>` : ''}</div>
       ${r.open ? '' : '<div class="pill grey" style="display:inline-block; margin-top:4px">ร้านปิดชั่วคราว สั่งไม่ได้ตอนนี้</div>'}</div></div></div>
     <div class="card" id="menu"></div><div class="card" id="reviews"><div class="muted">กำลังโหลดรีวิว…</div></div></main>`;
-  api(`/api/restaurants/${id}/reviews`).then((d) => { if ($('reviews')) $('reviews').innerHTML = reviewsHtml(d); }).catch(() => { if ($('reviews')) $('reviews').innerHTML = ''; });
+  api(`/api/restaurants/${id}/reviews`).then((d) => {
+    if (!$('reviews')) return;
+    $('reviews').innerHTML = reviewsHtml(d);
+    if (S.ai && d.rating.count >= 3) loadAiSummary(id);
+  }).catch(() => { if ($('reviews')) $('reviews').innerHTML = ''; });
   const renderMenu = () => {
     const sameShop = S.cart.restaurantId === id;
     $('menu').innerHTML = `<h2>เมนู</h2>` + r.menu.map((m) => {
@@ -618,7 +651,8 @@ async function viewOrder(id) {
   S.orderCache.set(id, o); S.tracking = null;
   const addr = store.get(`addr:${id}`, null);
   if (!S.ratingTags) S.ratingTags = await api('/api/rating-tags').catch(() => null);
-  $('track').innerHTML = '<div id="trackHead"></div><div id="payBox"></div><div id="rateBox"></div><div id="trackMain"></div>';
+  $('track').innerHTML = `<div id="trackHead"></div><div id="payBox"></div><div id="rateBox"></div><div id="trackMain"></div>
+    <a class="btn btn-ghost btn-block" href="#/help/o/${esc(id)}" style="margin-top:4px">มีปัญหากับออเดอร์นี้? คุยกับแอดมิน</a>`;
   S.payment = null;
   if (o.payment?.method === 'promptpay') S.payment = await api(`/api/payments/${o.payment.id}`).then((p) => ({ ...p, orderId: o.id })).catch(() => null);
   $('track').style.cssText = 'display:flex; flex-direction:column; gap:12px';
@@ -1116,7 +1150,7 @@ async function viewTopup(id) {
 }
 
 async function viewOrders() {
-  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">ออเดอร์ของฉัน</h1></header><main class="screen" id="hist"><div class="muted">กำลังโหลด…</div></main>`;
+  $('root').innerHTML = `<header class="top"><h1 style="padding-left:4px">ออเดอร์ของฉัน</h1><a class="icon-btn" href="#/help" aria-label="ช่วยเหลือ">${ICON_HELP}</a></header><main class="screen" id="hist"><div class="muted">กำลังโหลด…</div></main>`;
   if (!S.user) {
     $('hist').innerHTML = `<div class="card" style="text-align:center"><p class="muted">เข้าสู่ระบบเพื่อดูออเดอร์และติดตามไรเดอร์</p><button class="btn btn-primary" id="histLogin">เข้าสู่ระบบ / สมัคร</button></div>`;
     $('histLogin').addEventListener('click', async () => { if (await signIn() && location.hash === '#/orders') viewOrders(); });
@@ -1155,6 +1189,116 @@ function syncWalletOption(total) {
 }
 document.addEventListener('change', (e) => { if (e.target.name === 'pay') { payMethod(); const b = $('place'); if (b && S.checkoutQuote) b.textContent = `${payMethod() === 'promptpay' ? 'ไปหน้าชำระเงิน' : 'สั่งอาหาร'} · ${baht(cartSubtotal() + S.checkoutQuote.fee)}`; } });
 
+// ====================== AI (Claude) ======================
+S.ai = false; S.aiLast = null;
+function renderAiEntry() {
+  const box = $('aiEntry'); if (!box) return;
+  box.innerHTML = S.ai ? `<button class="aientry" id="aiGo"><span class="aiicon" aria-hidden="true">${ICON_AI}</span>
+    <span class="grow"><b>ไม่รู้จะกินอะไร? ให้ AI ช่วยเลือก</b><span class="muted small">บอกว่าอยากกินแบบไหน งบเท่าไหร่ กี่คน</span></span></button>` : '';
+  $('aiGo')?.addEventListener('click', () => go('#/ai'));
+}
+const AI_EXAMPLES = ['อยากกินเผ็ดๆ งบ 150', 'มื้อเที่ยง 3 คน งบ 400', 'ของว่างกับเครื่องดื่มเย็นๆ', 'อะไรก็ได้ที่ไม่ใช่ข้าว ไม่เกิน 100'];
+async function viewAI() {
+  $('root').innerHTML = `${topbar('ให้ AI ช่วยเลือก')}<main class="screen">
+    <form class="card aiask" id="aiForm"><label for="aiAsk"><h2 style="margin-top:0">อยากกินอะไร</h2></label>
+      <textarea id="aiAsk" maxlength="300" placeholder="เช่น อยากกินเผ็ดๆ งบ 150 ส่งเร็วๆ">${esc(S.aiLast?.request ?? '')}</textarea>
+      <div class="chips" style="margin:8px 0">${AI_EXAMPLES.map((t) => `<button type="button" class="chip" data-ex="${esc(t)}" style="border:0; cursor:pointer; min-height:36px">${esc(t)}</button>`).join('')}</div>
+      <button class="btn btn-primary btn-block" id="aiSend">ให้ AI แนะนำ</button></form>
+    <div id="aiOut"></div></main>`;
+  if (!S.ai) { $('aiOut').innerHTML = '<div class="card muted">ฟีเจอร์ AI ยังไม่เปิดใช้ในระบบนี้</div>'; $('aiSend').disabled = true; return; }
+  if (S.aiLast?.result) renderAiResult(S.aiLast.result);
+  $('aiForm').addEventListener('click', (e) => { const ex = e.target.closest('[data-ex]'); if (ex) { $('aiAsk').value = ex.dataset.ex; $('aiAsk').focus(); } });
+  $('aiForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const request = $('aiAsk').value.trim();
+    if (!request) return $('aiAsk').focus();
+    if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อใช้ผู้ช่วย AI'))) return;
+    if (!$('aiOut')) return;
+    $('aiSend').disabled = true; $('aiSend').textContent = 'AI กำลังเลือกให้…';
+    $('aiOut').innerHTML = '<div class="card muted" aria-live="polite">กำลังดูเมนูทุกร้านให้คุณ…</div>';
+    try {
+      const result = await api('/api/ai/recommend', { request, dropoff: S.address ? { lat: S.address.lat, lng: S.address.lng } : null });
+      S.aiLast = { request, result };
+      if ($('aiOut')) renderAiResult(result);
+    } catch (err) {
+      if ($('aiOut')) $('aiOut').innerHTML = `<div class="card">${esc(err.message)}</div>`;
+    } finally {
+      if ($('aiSend')) { $('aiSend').disabled = false; $('aiSend').textContent = 'ให้ AI แนะนำ'; }
+    }
+  });
+}
+function renderAiResult(r) {
+  $('aiOut').innerHTML = `${r.reply ? `<div class="bubble bot" style="margin-bottom:12px">${esc(r.reply)}</div>` : ''}
+    ${r.options.map((o, i) => `<div class="card aiopt"><div class="between"><b>${esc(o.restaurant)}</b>${o.etaMin ? `<span class="muted small">~${o.etaMin} นาที</span>` : ''}</div>
+      ${o.reason ? `<div class="muted small">${esc(o.reason)}</div>` : ''}
+      <ul class="items">${o.items.map((it) => `<li><span>${it.qty}× ${esc(it.name)}</span><span class="num">${baht(it.price * it.qty)}</span></li>`).join('')}</ul>
+      <div class="lines"><div class="between"><span class="muted">ค่าอาหาร</span><span class="num">${baht(o.subtotal)}</span></div>
+      ${o.fee != null ? `<div class="between"><span class="muted">ค่าส่ง (โดยประมาณ)</span><span class="num">${baht(o.fee)}</span></div>
+      <div class="between total"><b>รวม</b><b class="num">${baht(o.total)}</b></div>` : ''}</div>
+      <button class="btn btn-primary btn-block" data-take="${i}" style="margin-top:10px">สั่งชุดนี้</button></div>`).join('')}
+    ${r.options.length ? '<p class="ainote">AI เลือกจากเมนูจริงในแอป ราคาเป็นราคาจริง ค่าส่งสุดท้ายแสดงตอนชำระเงิน ตรวจรายการก่อนสั่งทุกครั้ง</p>' : ''}`;
+  $('aiOut').querySelectorAll('[data-take]').forEach((b) => b.addEventListener('click', () => {
+    const o = r.options[Number(b.dataset.take)];
+    if (cartCount() > 0 && !confirm('แทนที่อาหารในตะกร้าด้วยชุดนี้?')) return;
+    S.cart = { restaurantId: o.restaurantId, items: Object.fromEntries(o.items.map((it) => [it.id, it.qty])), note: '' };
+    saveCart(); go('#/checkout');
+  }));
+}
+async function loadAiSummary(id) {
+  try {
+    const s = await api(`/api/restaurants/${id}/review-summary`);
+    const box = $('reviews');
+    if (!s.summary || !box || location.hash !== `#/r/${id}`) return;
+    const list = (title, xs) => (xs?.length ? `<div style="margin-top:6px"><b class="small">${title}</b><ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+    box.querySelector('.aisum')?.remove();
+    box.querySelector('h2')?.insertAdjacentHTML('afterend', `<div class="aisum"><div class="head"><span class="aiicon" aria-hidden="true">${ICON_AI}</span><b>สรุปจากรีวิวโดย AI</b></div>
+      <div>${esc(s.summary)}</div>${list('ลูกค้าชอบ', s.highlights)}${list('ลูกค้าติ', s.complaints)}
+      <div class="ainote" style="margin-top:6px">สรุปจาก ${s.reviewCount} รีวิว อาจไม่ครบทุกความเห็น</div></div>`);
+  } catch {}
+}
+
+// ---------- help chat ----------
+const chatKey = () => `chat:${S.user?.id ?? ''}`;
+const loadChat = () => { try { return JSON.parse(sessionStorage.getItem(chatKey()) || '[]'); } catch { return []; } };
+const saveChat = (c) => { try { sessionStorage.setItem(chatKey(), JSON.stringify(c.slice(-30))); } catch {} };
+function forgetChat() { try { for (const k of Object.keys(sessionStorage)) if (k.startsWith('chat:')) sessionStorage.removeItem(k); } catch {} }
+const HELP_CHIPS = ['ออเดอร์ของฉันถึงไหนแล้ว', 'ยังไม่ได้เงินคืน', 'ได้อาหารไม่ครบ', 'โอนเงินผิดคน'];
+async function viewHelp(orderId) {
+  $('root').innerHTML = `${topbar('ช่วยเหลือ', '#/orders')}<main class="screen"><div class="chat" id="chat" aria-live="polite"></div>
+    <div class="chips" id="helpChips" style="margin:4px 0"></div>
+    <form class="chatbar" id="chatForm"><input id="chatIn" maxlength="1000" autocomplete="off" placeholder="พิมพ์คำถาม…" aria-label="ข้อความถึงแอดมิน"><button class="btn btn-primary" id="chatSend">ส่ง</button></form></main>`;
+  if (!S.user && !(await signIn('เข้าสู่ระบบเพื่อคุยกับแอดมิน'))) return go('#/');
+  if (!$('chat')) return;
+  let chat = loadChat(), busy = false;
+  const draw = (typing = false) => {
+    const box = $('chat'); if (!box) return;
+    const greet = `สวัสดีครับ คุณ${esc(S.user.name)} ผมเป็นแอดมิน AI ของอิ่มไว ดูสถานะออเดอร์ การคืนเงิน และกระเป๋าเงินของคุณได้ ถ้าต้องให้ทีมงานจัดการ ผมส่งเรื่องให้ได้ครับ`;
+    box.innerHTML = `<div class="bubble bot">${greet}</div>` + chat.map((m) => `<div class="bubble ${m.role === 'user' ? 'me' : m.role === 'sys' ? 'sys' : 'bot'}">${esc(m.text)}</div>`).join('')
+      + (typing ? '<div class="bubble bot typing">กำลังตรวจสอบ…</div>' : '');
+    $('helpChips').innerHTML = chat.length ? '' : HELP_CHIPS.map((t) => `<button type="button" class="chip" data-q="${esc(t)}" style="border:0; cursor:pointer; min-height:36px">${esc(t)}</button>`).join('');
+    window.scrollTo(0, document.body.scrollHeight);
+  };
+  if (!S.ai) { chat = []; draw(); $('chat').insertAdjacentHTML('beforeend', '<div class="bubble sys">แชทกับแอดมิน AI ยังไม่เปิดใช้ในระบบนี้</div>'); $('chatIn').disabled = $('chatSend').disabled = true; return; }
+  draw();
+  if (orderId) $('chatIn').value = `สอบถามเรื่องออเดอร์ ${orderId}: `;
+  const sendMsg = async (text) => {
+    if (busy || !text.trim()) return;
+    busy = true; $('chatSend').disabled = true;
+    const history = chat.filter((m) => m.role !== 'sys');
+    chat.push({ role: 'user', text: text.trim() }); saveChat(chat); draw(true); $('chatIn').value = '';
+    try {
+      const r = await api('/api/ai/support', { message: text.trim(), history });
+      chat.push({ role: 'assistant', text: r.reply });
+      if (r.ticket) chat.push({ role: 'sys', text: `ส่งเรื่องให้ทีมงานแล้ว เลขที่ #${r.ticket.id} ทีมงานจะติดต่อกลับทางเบอร์ ${S.user.phone}` });
+    } catch (err) {
+      chat.push({ role: 'sys', text: `${err.message} ลองส่งใหม่อีกครั้ง` });
+    }
+    saveChat(chat); busy = false;
+    if ($('chat')) { draw(); $('chatSend').disabled = false; $('chatIn').focus(); }
+  };
+  $('chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendMsg($('chatIn').value); });
+  $('helpChips').addEventListener('click', (e) => { const q = e.target.closest('[data-q]'); if (q) sendMsg(q.dataset.q); });
+}
 // ---------- account ----------
 const DEMO_HINT = 'ทดลองใช้: เบอร์ <code>0812345678</code> รหัส <code>demo1234</code> หรือสมัครใหม่ได้เลย';
 /** Show the login/sign-up sheet. Resolves true when signed in, false if dismissed. */
@@ -1171,6 +1315,7 @@ document.addEventListener('click', async (e) => {
   if (!S.user) return signIn();
   if (confirm(`ออกจากระบบบัญชี ${S.user.name} (${S.user.phone})?`)) {
     await disablePush(true); closeInbox(); // this phone should stop getting this account's alerts
+    forgetChat(); S.aiLast = null;
     await AuthUI.logout('customer'); S.user = null; S.orderCache.clear(); updateLiveBadge(); toast('ออกจากระบบแล้ว'); route();
   }
 });
@@ -1181,6 +1326,7 @@ async function refreshBadge() {
 }
 
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/customer/sw.js', { scope: '/customer/' }).catch(() => {});
+api('/api/ai/status').then((r) => { S.ai = !!r.enabled; renderAiEntry(); }).catch(() => {});
 AuthUI.me('customer').then((r) => { S.user = r?.user ?? null; refreshBadge(); route(); if (S.user) connectInbox(); });
 </script>
 </body>

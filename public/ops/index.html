@@ -69,6 +69,7 @@
     <div id="pendingBox" class="hidden"><h2>ไรเดอร์รออนุมัติ <span id="pendingCount"></span></h2><div id="pending"></div></div>
     <div id="moneyBox" class="hidden"><h2>การเงินที่ต้องจัดการ</h2><div id="money"></div></div>
     <div id="trfBox" class="hidden"><h2>โอนเงินระหว่างกระเป๋าล่าสุด</h2><div id="trf"></div></div>
+    <div id="tkBox" class="hidden"><h2>เรื่องจากแชทช่วยเหลือ (รอทีมงาน)</h2><div id="tk"></div></div>
     <h2>ราคาค่าส่ง (surge pricing)</h2>
     <div class="pricing">
       <div class="muted" id="clock"></div>
@@ -246,6 +247,7 @@ function connect() {
     else if (type === 'job:update') { if (data.status === 'DISSOLVED') jobs.delete(data.id); else jobs.set(data.id, data);
       if (data.status === 'ACTIVE' && data.orderIds.length > 1) log(`${data.riderId} รับชุดงาน ${data.orderIds.length} ออเดอร์จาก ${data.restaurant ?? 'ร้าน'}`); }
     else if (type === 'rider:update') riders.set(data.id, { ...riders.get(data.id), ...data });
+    else if (type === 'ticket') { loadTickets(); log(`มีเรื่องใหม่จากแชทช่วยเหลือ #${data.id}`); }
     else if (type === 'order:update') { orders.set(data.id, data); if (['ASSIGNED', 'DELIVERED', 'NO_RIDER'].includes(data.status)) log(`#${data.id} → ${STATUS_TH[data.status]}${data.riderId ? ' (' + data.riderId + ')' : ''}`); }
     else if (type === 'tracking') {
       const r = riders.get(data.riderId); if (r) Object.assign(r, { lat: data.lat, lng: data.lng });
@@ -331,6 +333,27 @@ async function loadTransfers() {
   } catch {}
 }
 
+// ---------- help-chat tickets: the AI assistant hands these over when a person has to act ----------
+const TOPIC_TH = { refund: 'ขอคืนเงิน', missing_items: 'ได้ของไม่ครบ', late_delivery: 'ส่งช้า', wrong_transfer: 'โอนผิดคน', account: 'บัญชี', payment: 'การชำระเงิน', other: 'อื่นๆ' };
+async function loadTickets() {
+  try {
+    const list = await (await fetch('/api/admin/tickets?status=OPEN')).json();
+    document.getElementById('tkBox').classList.toggle('hidden', !list.length);
+    document.getElementById('tk').innerHTML = list.slice(0, 20).map((t) => `<div class="order"><div class="top"><b>#${t.id} ${escH(TOPIC_TH[t.topic] ?? t.topic)}</b>
+      <span class="muted">${new Date(t.createdAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>
+      <div>${escH(t.summary)}</div>
+      <div class="muted">${escH(t.customer?.name)} · ${escH(t.customer?.phone)}${t.orderId ? ` · ออเดอร์ ${escH(t.orderId)}` : ''}</div>
+      <details><summary class="muted">บทสนทนา (${t.transcript.length})</summary>${t.transcript.map((m) => `<div class="muted">${m.role === 'user' ? 'ลูกค้า' : 'AI'}: ${escH(m.text)}</div>`).join('')}</details>
+      <button class="opsbtn" data-close-ticket="${t.id}" style="margin-top:6px">ปิดเรื่อง (จัดการแล้ว)</button></div>`).join('');
+  } catch {}
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-close-ticket]'); if (!b) return;
+  b.disabled = true;
+  await fetch(`/api/admin/tickets/${b.dataset.closeTicket}/close`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+  loadTickets();
+});
+
 // ---------- start (admins only) ----------
 (async () => {
   const me = (await AuthUI.me('admin')) || (await AuthUI.require('admin', { title: 'ศูนย์ควบคุม (Ops)',
@@ -341,6 +364,7 @@ async function loadTransfers() {
   loadPending(); adminTimers.push(setInterval(loadPending, 15000));
   loadMoney(); adminTimers.push(setInterval(loadMoney, 15000));
   loadTransfers(); adminTimers.push(setInterval(loadTransfers, 15000));
+  loadTickets(); adminTimers.push(setInterval(loadTickets, 15000));
   resize(); connect();
 })();
 addEventListener('resize', resize);
